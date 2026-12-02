@@ -1,0 +1,29 @@
+# Ricochet
+
+Jeu dans le navigateur : relier une page Wikipédia de départ à une page cible en un minimum de clics, uniquement par les liens des articles.
+
+## Jouer
+
+- **En ligne** : le site est publié sur GitHub Pages à chaque mise à jour de `main`.
+- **Sur ton ordinateur** : télécharge `index.html`, `ricochet.css` et `ricochet.js` dans un même dossier, puis ouvre `index.html`. Rien à installer.
+
+## Modes
+
+- **Partie rapide** : facile (deux articles connus), normal (départ au hasard dans tout Wikipédia), expert (départ et cible au hasard) ; 1, 3 ou 5 manches.
+- **Défi du jour** : le même parcours pour tout le monde, départ tiré de la une de Wikipédia. Seule la première tentative compte pour la cote.
+- **Défier un ami** : choisis le départ et la cible, joue, puis envoie le lien avec ton score à battre.
+
+## Règles
+
+- Seuls les liens vers des articles comptent (pas de fichiers, catégories, portails, liens externes ni liens rouges).
+- Pas de barre de recherche ; Ctrl+F coûte 10 % du score à chaque tentative.
+- Retour possible, compté comme un clic.
+- Score sur 5 000 par manche selon les clics et le temps ; le chrono s'arrête pendant le chargement des pages.
+
+## Classement
+
+Cote de Bronze à Légende et classements (joueurs, défi du jour, meilleures manches, historique) enregistrés sur l'appareil. Le classement en ligne entre joueurs demandera un petit serveur (par exemple Supabase) : prochaine étape.
+
+## Technique
+
+Trois fichiers statiques sans dépendance. Les articles viennent de l'API publique de Wikipédia en français (`fr.wikipedia.org/w/api.php`), appelée directement depuis le navigateur.
