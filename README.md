@@ -11,6 +11,7 @@ Jeu dans le navigateur : relier une page Wikipédia de départ à une page cible
 
 - **Partie rapide** : facile (deux articles connus), normal (départ au hasard dans tout Wikipédia), expert (départ et cible au hasard) ; 1, 3 ou 5 manches.
 - **Défi du jour** : le même parcours pour tout le monde, départ tiré de la une de Wikipédia. Seule la première tentative compte pour la cote.
+- **Multijoueur** : un joueur crée un salon et partage son code (4 caractères) ou le lien. Jusqu'à 8 joueurs partent en même temps du même article vers la même cible et voient la progression des autres en direct. Classement par manche et classement final. Connexion directe entre navigateurs (WebRTC avec PeerJS et son service de connexion public), sans compte ni serveur à gérer ; certains réseaux d'école ou d'entreprise bloquent ce type de connexion.
 - **Défier un ami** : choisis le départ et la cible, joue, puis envoie le lien avec ton score à battre.
 
 ## Règles

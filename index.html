@@ -20,6 +20,7 @@
   <nav>
     <button type="button" data-nav="home">Jouer</button>
     <button type="button" data-nav="board">Classement</button>
+    <button type="button" data-nav="lobby" id="nav-lobby" hidden>Salon</button>
   </nav>
   <button class="player" id="player-chip" type="button" title="Changer de pseudo">
     <span class="tier-dot" id="player-tier-dot"></span>
@@ -78,6 +79,18 @@
           <button class="btn btn-accent" id="play-daily" type="button">Jouer le défi du jour</button>
         </article>
 
+        <article class="mode mode-multi">
+          <h2>Multijoueur</h2>
+          <p>Course en direct entre amis : même départ, même cible, et chacun voit les autres avancer.</p>
+          <label class="field-label" for="mp-code">Rejoindre avec un code</label>
+          <div class="input-row">
+            <input id="mp-code" type="text" maxlength="4" placeholder="K7QF" autocomplete="off" autocapitalize="characters" spellcheck="false">
+            <button class="btn btn-accent" id="mp-join" type="button">Rejoindre</button>
+          </div>
+          <p class="hint" id="mp-status">Connexion directe entre navigateurs, sans compte. Jusqu'à 8 joueurs.</p>
+          <button class="btn btn-primary" id="mp-create" type="button">Créer un salon</button>
+        </article>
+
         <article class="mode mode-custom">
           <h2>Défier un ami</h2>
           <p>Choisis le départ et la cible, joue, puis envoie le lien avec ton score à battre.</p>
@@ -124,6 +137,7 @@
         <button class="btn btn-ghost" id="btn-back" type="button" disabled>← Retour</button>
         <button class="btn btn-ghost" id="btn-quit" type="button">Abandonner</button>
       </div>
+      <div class="race" id="race" hidden></div>
     </div>
     <div class="game-body">
       <div class="paper-wrap">
@@ -137,6 +151,30 @@
           <ol class="trail" id="trail"></ol>
         </div>
       </aside>
+    </div>
+  </section>
+
+  <!-- SALON MULTIJOUEUR -->
+  <section id="lobby" class="screen" hidden>
+    <div class="band">
+      <div class="lobby-head">
+        <div>
+          <p class="field-label">Code du salon</p>
+          <div class="room-code" id="lb-code">····</div>
+        </div>
+        <div class="lobby-actions">
+          <button class="btn btn-accent" id="lb-copy" type="button">Copier le lien d'invitation</button>
+          <button class="btn btn-light" id="lb-leave" type="button">Quitter le salon</button>
+        </div>
+      </div>
+      <p class="hint" id="lb-share">Partage le code ou le lien : tes amis le saisissent dans la carte Multijoueur.</p>
+      <div class="lobby-grid">
+        <div class="lobby-panel">
+          <h2 id="lb-players-title">Joueurs</h2>
+          <ol class="lb-players" id="lb-players"></ol>
+        </div>
+        <div class="lobby-panel" id="lb-settings"></div>
+      </div>
     </div>
   </section>
 

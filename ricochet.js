@@ -53,7 +53,7 @@
     normal: 'Départ au hasard dans tout Wikipédia, cible connue.',
     expert: 'Départ et cible au hasard dans tout Wikipédia.',
   };
-  const DIFF_LABEL = { facile: 'Facile', normal: 'Normal', expert: 'Expert', daily: 'Défi du jour', custom: 'Parcours perso', challenge: 'Défi' };
+  const DIFF_LABEL = { facile: 'Facile', normal: 'Normal', expert: 'Expert', daily: 'Défi du jour', custom: 'Parcours perso', challenge: 'Défi', multi: 'Multijoueur' };
 
   // ---------- Utilitaires ----------
   const $ = (s) => document.querySelector(s);
@@ -271,7 +271,8 @@
   async function startRound() {
     const pair = G.pairs[G.idx];
     R = { start: pair.start, target: pair.target, current: null, stack: [], trail: [], clicks: 0, backs: 0, cheats: 0, elapsed: 0, activeSince: 0, done: false, won: false, visited: new Set() };
-    $('#hud-round').textContent = 'Manche ' + (G.idx + 1) + '/' + G.pairs.length;
+    $('#hud-round').textContent = G.multi ? 'Manche ' + (G.mround + 1) + '/' + G.mrounds : 'Manche ' + (G.idx + 1) + '/' + G.pairs.length;
+    renderRace();
     $('#hud-start').textContent = R.start;
     $('#hud-target').textContent = R.target;
     renderTargetCard();
@@ -354,6 +355,7 @@
     renderTrail();
     resumeClock();
     updateHud();
+    mpProgress();
   }
 
   function sanitize(html) {
@@ -462,6 +464,7 @@
       path: R.stack.slice(),
     };
     G.results.push(res);
+    mpProgress();
     return res;
   }
 
@@ -473,6 +476,7 @@
   }
 
   function showRoundResult(res) {
+    if (G.multi) { if (!res.recorded) { res.recorded = true; recordMulti(res); } showMultiRound(res); return; }
     const last = G.idx >= G.pairs.length - 1;
     const pct = (res.score / MAX_ROUND) * 100;
     openModal(`
@@ -720,7 +724,8 @@
     for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id;
     document.querySelectorAll('[data-nav]').forEach((b) => b.setAttribute('aria-current', String(b.dataset.nav === id)));
     if (id === 'board') renderBoard();
-    if (id === 'home') renderDaily();
+    if (id === 'home') { renderDaily(); renderMultiCard(); }
+    if (id === 'lobby') renderLobby();
     window.scrollTo({ top: 0 });
   }
 
@@ -737,10 +742,10 @@
   $('#modal').addEventListener('click', (e) => {
     if (e.target.id === 'modal' && !(R && R.done && G)) {
       // clic en dehors : on ferme sauf pendant le résultat d'une manche
-      if (!document.querySelector('#r-next')) closeModal();
+      if (!document.querySelector('#r-next, #modal-box [data-keep]')) closeModal();
     }
   });
-  window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#modal').hidden && !document.querySelector('#r-next')) closeModal(); });
+  window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#modal').hidden && !document.querySelector('#r-next, #modal-box [data-keep]')) closeModal(); });
 
   function segment(sel, onChange, initial) {
     const root = $(sel);
@@ -753,7 +758,9 @@
     if (R && !R.done && !$('#game').hidden) {
       openModal(`<h2>Quitter la partie ?</h2><p class="sub">La manche en cours sera comptée comme abandonnée.</p>
         <div class="modal-actions"><button class="btn btn-accent" id="lg-yes" type="button">Quitter</button><button class="btn btn-light" id="lg-no" type="button">Rester</button></div>`);
-      $('#lg-yes').addEventListener('click', () => { closeModal(); finishRound(false); G.idx = G.pairs.length; endGameSilently(); fn(); });
+      $('#lg-yes').addEventListener('click', () => {
+        if (G.multi) { closeModal(); recordMulti(finishRound(false)); G = null; R = null; clearInterval(tick); fn(); return; }
+        closeModal(); finishRound(false); G.idx = G.pairs.length; endGameSilently(); fn(); });
       $('#lg-no').addEventListener('click', closeModal);
     } else fn();
   }
@@ -785,7 +792,400 @@
   }));
 
   window.addEventListener('beforeunload', (e) => { if (R && !R.done) { e.preventDefault(); e.returnValue = ''; } });
-  window.addEventListener('hashchange', readChallenge);
+  window.addEventListener('hashchange', () => { readChallenge(); readRoomHash(); });
+
+  // ---------- Multijoueur : connexion directe entre navigateurs (PeerJS) ----------
+  // L'hôte détient l'état du salon et le renvoie à tous ; chaque joueur envoie sa progression à l'hôte.
+  const PEERJS_URL = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';
+  const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const MAX_PLAYERS = 8;
+  const MP = { peer: null, role: null, code: '', myId: '', conns: new Map(), hostConn: null, players: [], settings: { diff: 'facile', rounds: 3 }, phase: 'lobby', round: 0, nRounds: 3, pair: null, state: null, lastRes: null, starting: false };
+
+  function peerOptions() {
+    // ?peer=hote:port permet d'utiliser son propre serveur PeerJS (tests, réseau local)
+    const m = location.search.match(/[?&]peer=([\w.-]+):(\d+)/);
+    return m ? { host: m[1], port: Number(m[2]), path: '/', secure: false, debug: 0 } : { debug: 0 };
+  }
+  let peerLib = null;
+  function loadPeer() {
+    if (window.Peer) return Promise.resolve();
+    if (!peerLib) {
+      peerLib = new Promise((ok, ko) => {
+        const sc = document.createElement('script');
+        sc.src = PEERJS_URL; sc.onload = ok;
+        sc.onerror = () => { peerLib = null; ko(new Error('Impossible de charger le module multijoueur.')); };
+        document.head.appendChild(sc);
+      });
+    }
+    return peerLib;
+  }
+  const newCode = () => Array.from({ length: 4 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
+  const peerId = (code) => 'ricochet-salon-' + code;
+  const inRoom = () => !!(MP.peer && (MP.role === 'host' || MP.myId));
+
+  function mpStatus(msg) { const el = $('#mp-status'); if (el) el.textContent = msg; }
+
+  async function createRoom() {
+    try { await loadPeer(); } catch (e) { toast(e.message, true); return; }
+    leaveRoom();
+    mpStatus('Création du salon…');
+    MP.role = 'host'; MP.myId = 'host'; MP.phase = 'lobby'; MP.round = 0; MP.pair = null;
+    MP.players = [{ id: 'host', name: getName(), host: true, total: 0, prog: null }];
+    const open = (attempt) => {
+      MP.code = newCode();
+      const peer = new window.Peer(peerId(MP.code), peerOptions());
+      MP.peer = peer;
+      peer.on('open', () => { pushState(); showScreen('lobby'); renderMultiCard(); });
+      peer.on('error', (e) => {
+        if (e.type === 'unavailable-id' && attempt < 4) { peer.destroy(); open(attempt + 1); return; }
+        if (e.type === 'peer-unavailable') return; // un joueur parti
+        mpError(e);
+      });
+      peer.on('connection', (conn) => {
+        conn.on('data', (d) => hostHandle(conn.peer, d, conn));
+        conn.on('close', () => dropPlayer(conn.peer));
+        conn.on('error', () => dropPlayer(conn.peer));
+      });
+      peer.on('disconnected', () => { try { peer.reconnect(); } catch { /* déjà détruit */ } });
+    };
+    open(0);
+  }
+
+  async function joinRoom(raw) {
+    const code = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+    if (code.length !== 4) { toast('Le code du salon fait 4 caractères.', true); return; }
+    try { await loadPeer(); } catch (e) { toast(e.message, true); return; }
+    leaveRoom();
+    mpStatus('Connexion au salon ' + code + '…');
+    MP.role = 'guest'; MP.code = code;
+    const peer = new window.Peer(peerOptions());
+    MP.peer = peer;
+    const timer = setTimeout(() => { if (MP.peer === peer && !MP.myId) mpError({ type: 'timeout' }); }, 15000);
+    peer.on('open', () => {
+      const conn = peer.connect(peerId(code), { reliable: true });
+      MP.hostConn = conn;
+      conn.on('open', () => conn.send({ t: 'hello', name: getName() }));
+      conn.on('data', (d) => { clearTimeout(timer); onMsg(d); });
+      conn.on('close', () => {
+        if (MP.peer !== peer) return;
+        toast('Le salon a été fermé par l\'hôte.', true);
+        leaveRoom();
+        if (!$('#lobby').hidden || (G && G.multi)) { G = null; R = null; clearInterval(tick); $('#modal').hidden = true; showScreen('home'); }
+      });
+    });
+    peer.on('error', (e) => { clearTimeout(timer); if (MP.peer === peer) mpError(e); });
+  }
+
+  function mpError(e) {
+    const t = e && e.type;
+    const msg = t === 'peer-unavailable' ? 'Salon introuvable : vérifie le code.'
+      : t === 'timeout' ? 'Connexion impossible. Le réseau bloque peut-être les connexions directes (wifi d\'école ou d\'entreprise).'
+        : (t === 'network' || t === 'server-error' || t === 'socket-error' || t === 'socket-closed') ? 'Le service de connexion ne répond pas. Réessaie dans un instant.'
+          : t === 'browser-incompatible' ? 'Ce navigateur ne permet pas le multijoueur.'
+            : 'Erreur de connexion (' + (t || 'inconnue') + ').';
+    toast(msg, true);
+    const wasLobby = !$('#lobby').hidden;
+    leaveRoom();
+    if (wasLobby) showScreen('home');
+  }
+
+  function leaveRoom() {
+    const peer = MP.peer;
+    MP.peer = null; MP.role = null; MP.myId = ''; MP.code = ''; MP.hostConn = null; MP.state = null;
+    MP.conns.clear(); MP.players = []; MP.phase = 'lobby';
+    if (peer) { try { peer.destroy(); } catch { /* rien */ } }
+    renderMultiCard();
+  }
+
+  // --- côté hôte ---
+  function snapshot() {
+    return {
+      t: 'state', code: MP.code, phase: MP.phase, round: MP.round, nRounds: MP.nRounds, settings: { ...MP.settings }, pair: MP.pair,
+      players: MP.players.map(({ id, name, host, total, prog }) => ({ id, name, host, total, prog })),
+    };
+  }
+  function send(msg) {
+    for (const c of MP.conns.values()) { try { c.send(msg); } catch { /* joueur déconnecté */ } }
+    onMsg(msg);
+  }
+  function pushState() { send(snapshot()); }
+  function checkRoundEnd() {
+    if (MP.phase === 'playing' && MP.players.every((p) => p.prog && p.prog.done)) MP.phase = 'roundEnd';
+  }
+
+  function hostHandle(id, d, conn) {
+    if (MP.role !== 'host' || !d || typeof d !== 'object') return;
+    if (d.t === 'hello') {
+      if (MP.players.length >= MAX_PLAYERS) { try { conn.send({ t: 'full' }); } catch { /* rien */ } setTimeout(() => conn.close(), 400); return; }
+      if (MP.players.some((p) => p.id === id)) return;
+      MP.conns.set(id, conn);
+      const base = String(d.name || 'Joueur').trim().slice(0, 20) || 'Joueur';
+      const taken = new Set(MP.players.map((p) => p.name));
+      let name = base; let k = 2;
+      while (taken.has(name)) name = base.slice(0, 17) + ' ' + k++;
+      // Un joueur qui arrive en pleine manche attend la suivante.
+      const late = MP.phase === 'playing' ? { done: true, won: false, score: 0, clicks: 0, elapsed: 0, late: true } : null;
+      MP.players.push({ id, name, host: false, total: 0, prog: late });
+      try { conn.send({ t: 'welcome', id }); } catch { /* rien */ }
+      pushState();
+      return;
+    }
+    const p = MP.players.find((x) => x.id === id);
+    if (!p) return;
+    if (d.t === 'prog' && MP.phase === 'playing' && Number(d.round) === MP.round) {
+      if (p.prog && p.prog.done) return; // manche déjà terminée pour lui
+      const score = Math.max(0, Math.min(MAX_ROUND, Math.round(Number(d.score) || 0)));
+      p.prog = { clicks: Math.max(0, Math.round(Number(d.clicks) || 0)), elapsed: Math.max(0, Math.round(Number(d.elapsed) || 0)), done: !!d.done, won: !!d.won && !!d.done, score: d.done ? score : 0 };
+      if (p.prog.done) p.total += p.prog.score;
+      checkRoundEnd();
+      pushState();
+    }
+  }
+
+  function dropPlayer(id) {
+    if (MP.role !== 'host') return;
+    MP.conns.delete(id);
+    const before = MP.players.length;
+    MP.players = MP.players.filter((p) => p.id !== id);
+    if (MP.players.length !== before) { checkRoundEnd(); pushState(); }
+  }
+
+  async function hostStart(next) {
+    if (MP.role !== 'host' || MP.starting) return;
+    MP.starting = true;
+    renderLobby(); renderMultiRoundModal();
+    const round = next ? MP.round + 1 : 0;
+    let pair = null;
+    for (let i = 0; i < 3 && !pair; i++) {
+      try {
+        const p = await makePair(MP.settings.diff);
+        const [s, t] = await Promise.all([summary(p.start), summary(p.target)]);
+        if (norm(s.title) !== norm(t.title)) pair = { start: s.title, target: t.title };
+      } catch { /* nouvel essai */ }
+    }
+    MP.starting = false;
+    if (!pair || MP.role !== 'host') { toast('Wikipédia ne répond pas, réessaie.', true); renderLobby(); renderMultiRoundModal(); return; }
+    if (!next) { MP.nRounds = Number(MP.settings.rounds) || 3; MP.players.forEach((p) => { p.total = 0; }); }
+    MP.round = round; MP.pair = pair; MP.phase = 'playing';
+    MP.players.forEach((p) => { p.prog = null; });
+    send({ t: 'start', pair, round, nRounds: MP.nRounds });
+    pushState();
+  }
+
+  function hostFinish() {
+    if (MP.role !== 'host') return;
+    MP.phase = 'final';
+    pushState();
+  }
+
+  // --- côté joueur (et hôte, qui reçoit ses propres messages) ---
+  function onMsg(d) {
+    if (!d || typeof d !== 'object' || !MP.peer) return;
+    if (d.t === 'welcome') { MP.myId = String(d.id); renderMultiCard(); showScreen('lobby'); return; }
+    if (d.t === 'full') { toast('Ce salon est complet (8 joueurs).', true); leaveRoom(); return; }
+    if (d.t === 'state') {
+      MP.state = d;
+      if (MP.role !== 'host') { MP.phase = d.phase; MP.round = d.round; MP.nRounds = d.nRounds; MP.settings = d.settings || MP.settings; }
+      if (d.phase === 'final' && G && G.multi) {
+        if (R && !R.done) recordMulti(finishRound(false));
+        $('#modal').hidden = true; G = null; R = null; clearInterval(tick); showScreen('lobby');
+      }
+      renderLobby(); renderRace(); renderMultiRoundModal(); renderMultiCard();
+      return;
+    }
+    if (d.t === 'start' && d.pair) beginMultiRound(d);
+  }
+
+  function beginMultiRound(d) {
+    const pair = { start: String(d.pair.start).slice(0, 200), target: String(d.pair.target).slice(0, 200) };
+    // Manche précédente pas finie : comptée comme abandonnée.
+    if (G && G.multi && R && !R.done) recordMulti(finishRound(false));
+    G = null; R = null; clearInterval(tick);
+    modalOnClose = null;
+    const round = Number(d.round) || 0; const nRounds = Number(d.nRounds) || 1;
+    openModal(`<div class="countdown" data-keep>
+      <p class="sub">Manche ${round + 1}/${nRounds} · tout le monde part en même temps</p>
+      <div class="cd-num" id="cd-num">3</div>
+      <div class="route-line"><span class="stop first">${esc(pair.start)}</span><span class="arrow">→</span><span class="stop last">${esc(pair.target)}</span></div>
+    </div>`);
+    showScreen('game');
+    $('#article').innerHTML = '';
+    let k = 3;
+    const iv = setInterval(() => {
+      k--;
+      const el = $('#cd-num');
+      if (k > 0 && el) { el.textContent = k; return; }
+      clearInterval(iv);
+      $('#modal').hidden = true;
+      if (!inRoom()) return;
+      startGame('multi', Promise.resolve([pair]), { multi: true, mround: round, mrounds: nRounds });
+    }, 1000);
+  }
+
+  function mpProgress() {
+    if (!G || !G.multi || !R || !inRoom()) return;
+    const msg = { t: 'prog', round: G.mround, clicks: R.clicks, elapsed: Math.round(elapsed()), done: R.done, won: R.won, score: R.done ? roundScore(R) : 0 };
+    if (MP.role === 'host') hostHandle('host', msg);
+    else if (MP.hostConn) { try { MP.hostConn.send(msg); } catch { /* connexion perdue */ } }
+  }
+
+  function recordMulti(res) {
+    if (!res) return;
+    const p = profile(G ? G.player : getName());
+    const delta = res.won ? Math.round((res.score - 2500) / 100) : -15;
+    p.rating = Math.max(0, p.rating + delta);
+    p.peak = Math.max(p.peak || 1000, p.rating);
+    p.games++; p.rounds++; p.wins += res.won ? 1 : 0; p.totalScore += res.score;
+    p.best = Math.max(p.best || 0, res.score);
+    saveProfile(p);
+    const hist = store.get('history', []);
+    hist.unshift({ name: p.name, mode: 'multi', date: Date.now(), day: todayKey(), total: res.score, max: MAX_ROUND, rounds: [res] });
+    store.set('history', hist.slice(0, 300));
+    renderPlayerChip();
+  }
+
+  // --- affichage ---
+  function sortedPlayers(st) {
+    return st.players.slice().sort((a, b) => b.total - a.total);
+  }
+  function statusOf(p) {
+    if (!p.prog) return { cls: '', txt: 'en course' };
+    if (p.prog.late) return { cls: 'lost', txt: 'arrivé en cours' };
+    if (!p.prog.done) return { cls: '', txt: p.prog.clicks + ' clic' + (p.prog.clicks > 1 ? 's' : '') };
+    if (!p.prog.won) return { cls: 'lost', txt: 'abandon' };
+    return { cls: 'won', txt: fmtNum(p.prog.score) + ' pts' };
+  }
+
+  function renderRace() {
+    const box = $('#race');
+    const st = MP.state;
+    if (!box) return;
+    if (!G || !G.multi || !st || st.phase === 'lobby' || st.phase === 'final') { box.hidden = true; return; }
+    box.hidden = false;
+    box.innerHTML = st.players.map((p) => {
+      const s = statusOf(p);
+      const running = !p.prog || !p.prog.done;
+      return `<span class="race-chip ${s.cls}${p.id === MP.myId ? ' me' : ''}">${running ? '<i class="pulse"></i>' : ''}${esc(p.name)} · ${esc(s.txt)}</span>`;
+    }).join('');
+  }
+
+  function showMultiRound(res) {
+    MP.lastRes = res;
+    openModal('<div id="mp-round" data-keep></div>');
+    renderMultiRoundModal();
+  }
+
+  function renderMultiRoundModal() {
+    const box = $('#mp-round');
+    const st = MP.state;
+    if (!box || $('#modal').hidden || !st || !MP.lastRes) return;
+    const res = MP.lastRes;
+    const roundPlayers = st.players.slice().sort((a, b) => {
+      const sa = a.prog && a.prog.done ? a.prog.score : -1; const sb = b.prog && b.prog.done ? b.prog.score : -1;
+      return sb - sa;
+    });
+    const waiting = st.players.filter((p) => !p.prog || !p.prog.done).length;
+    const last = st.round >= st.nRounds - 1;
+    const isHost = MP.role === 'host';
+    const rows = roundPlayers.map((p, i) => {
+      const s = statusOf(p);
+      return `<tr class="${p.id === MP.myId ? 'me' : ''}"><td>${i + 1}</td><td>${esc(p.name)}</td><td class="num">${esc(s.txt)}${p.prog && p.prog.done && p.prog.won ? ' · ' + p.prog.clicks + ' clics · ' + fmtTime(p.prog.elapsed) : ''}</td><td class="num"><b>${fmtNum(p.total)}</b></td></tr>`;
+    }).join('');
+    let actions;
+    if (isHost) {
+      const label = MP.starting ? 'Tirage en cours…' : last ? 'Voir le classement final' : 'Manche suivante';
+      actions = `<button class="btn btn-primary" id="mp-next" type="button" ${MP.starting ? 'disabled' : ''}>${label}${waiting && !MP.starting ? ` (${waiting} encore en course)` : ''}</button>`;
+    } else {
+      actions = `<p class="hint">${waiting ? `En attente de ${waiting} joueur${waiting > 1 ? 's' : ''}. ` : ''}L'hôte lance la suite.</p>`;
+    }
+    box.innerHTML = `
+      <h2>${res.won ? 'Cible atteinte !' : 'Manche abandonnée'}</h2>
+      <p class="sub">Manche ${st.round + 1}/${st.nRounds} · ${esc(res.start)} → ${esc(res.target)}</p>
+      <div class="big-score">${fmtNum(res.score)} <small>/ ${fmtNum(MAX_ROUND)}</small></div>
+      ${routeHtml(res.path, res.won)}
+      <h3 style="margin:4px 0 8px">Classement de la manche</h3>
+      <div class="scroll"><table class="live-table"><tr><td></td><td><b>Joueur</b></td><td class="num"><b>Manche</b></td><td class="num"><b>Total</b></td></tr>${rows}</table></div>
+      <div class="modal-actions">${actions}</div>`;
+    const btn = $('#mp-next');
+    if (btn) btn.addEventListener('click', () => { if (last) hostFinish(); else hostStart(true); });
+  }
+
+  function renderLobby() {
+    const st = MP.state;
+    $('#nav-lobby').hidden = !inRoom();
+    if (!st || $('#lobby').hidden) return;
+    const isHost = MP.role === 'host';
+    $('#lb-code').textContent = st.code;
+    const final = st.phase === 'final';
+    const list = final || st.round > 0 || st.phase !== 'lobby' ? sortedPlayers(st) : st.players;
+    const showPts = final || st.phase !== 'lobby';
+    $('#lb-players-title').textContent = final ? 'Classement final' : `Joueurs (${st.players.length}/${MAX_PLAYERS})`;
+    $('#lb-players').innerHTML = list.map((p, i) => `<li class="${p.id === MP.myId ? 'me' : ''}${final && i === 0 ? ' gold' : ''}">
+        <span class="pos">${showPts ? i + 1 : ''}</span>
+        <span class="nm">${esc(p.name)}</span>
+        ${p.host ? '<span class="tag">hôte</span>' : ''}${p.id === MP.myId ? '<span class="tag">toi</span>' : ''}
+        ${showPts ? `<span class="pts">${fmtNum(p.total)}</span>` : ''}
+      </li>`).join('');
+    const diffTxt = DIFF_LABEL[st.settings.diff] || 'Facile';
+    const playing = st.phase === 'playing' || st.phase === 'roundEnd';
+    let html;
+    if (isHost) {
+      html = `<h2>${final ? 'Nouvelle partie' : 'Réglages'}</h2>
+        <label class="field-label">Difficulté</label>
+        <div class="seg" id="mp-diff">${['facile', 'normal', 'expert'].map((v) => `<button type="button" data-v="${v}" aria-pressed="${st.settings.diff === v}">${DIFF_LABEL[v]}</button>`).join('')}</div>
+        <p class="hint">${esc(DIFF_HINT[st.settings.diff] || '')}</p>
+        <label class="field-label">Manches</label>
+        <div class="seg" id="mp-rounds">${[1, 3, 5].map((v) => `<button type="button" data-v="${v}" aria-pressed="${Number(st.settings.rounds) === v}">${v} manche${v > 1 ? 's' : ''}</button>`).join('')}</div>
+        ${playing ? '<p class="hint">Une partie est en cours.</p>' : ''}
+        <button class="btn btn-primary" id="mp-start" type="button" ${MP.starting || playing ? 'disabled' : ''}>${MP.starting ? 'Tirage en cours…' : st.players.length < 2 ? 'Lancer (en attente d\'amis)' : 'Lancer la partie'}</button>`;
+    } else {
+      html = `<h2>${final ? 'Partie terminée' : 'En attente'}</h2>
+        <p>${final ? 'L\'hôte peut relancer une partie.' : playing ? 'Une manche est en cours : tu rejoindras la suivante.' : 'L\'hôte va lancer la partie.'}</p>
+        <p class="hint">Difficulté : ${esc(diffTxt)} · ${Number(st.settings.rounds) || 3} manche${Number(st.settings.rounds) > 1 ? 's' : ''}</p>`;
+    }
+    $('#lb-settings').innerHTML = html;
+    if (isHost) {
+      $('#mp-diff').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; MP.settings.diff = b.dataset.v; pushState(); });
+      $('#mp-rounds').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; MP.settings.rounds = Number(b.dataset.v); pushState(); });
+      $('#mp-start').addEventListener('click', () => hostStart(false));
+    }
+  }
+
+  function renderMultiCard() {
+    const btn = $('#mp-create');
+    if (!btn) return;
+    $('#nav-lobby').hidden = !inRoom();
+    if (inRoom()) {
+      btn.textContent = 'Retourner au salon ' + MP.code;
+      mpStatus('Tu es dans le salon ' + MP.code + (MP.role === 'host' ? ' (hôte).' : '.'));
+    } else {
+      btn.textContent = 'Créer un salon';
+      if (!MP.peer) mpStatus('Connexion directe entre navigateurs, sans compte. Jusqu\'à 8 joueurs.');
+    }
+  }
+
+  function roomLink() { return location.href.split('#')[0] + '#salon=' + MP.code; }
+
+  function readRoomHash() {
+    const m = location.hash.match(/salon=([A-Za-z0-9]{4})/);
+    if (!m) return;
+    const code = m[1].toUpperCase();
+    history.replaceState(null, '', location.pathname + location.search);
+    if (inRoom() && MP.code === code) { showScreen('lobby'); return; }
+    $('#mp-code').value = code;
+    requireName(() => joinRoom(code));
+  }
+
+  $('#mp-create').addEventListener('click', () => { if (inRoom()) showScreen('lobby'); else requireName(createRoom); });
+  $('#mp-join').addEventListener('click', () => requireName(() => joinRoom($('#mp-code').value)));
+  $('#mp-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#mp-join').click(); } });
+  $('#lb-copy').addEventListener('click', async () => { toast((await copyText(roomLink())) ? 'Lien d\'invitation copié' : 'Code du salon : ' + MP.code); });
+  $('#lb-leave').addEventListener('click', () => {
+    openModal(`<h2>Quitter le salon ?</h2><p class="sub">${MP.role === 'host' ? 'Tu es l\'hôte : le salon sera fermé pour tout le monde.' : 'Tu pourras revenir avec le code.'}</p>
+      <div class="modal-actions"><button class="btn btn-accent" id="lv-yes" type="button">Quitter</button><button class="btn btn-light" id="lv-no" type="button">Rester</button></div>`);
+    $('#lv-yes').addEventListener('click', () => { closeModal(); leaveRoom(); showScreen('home'); });
+    $('#lv-no').addEventListener('click', closeModal);
+  });
 
   // ---------- Illustration : le trajet en ligne de métro ----------
   function drawHero() {
@@ -839,4 +1239,5 @@
   renderPlayerChip();
   readChallenge();
   showScreen('home');
+  readRoomHash();
 })();
