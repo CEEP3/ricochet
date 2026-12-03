@@ -484,3 +484,20 @@ h1, h2, h3 { font-family: "Space Grotesk", Inter, sans-serif; letter-spacing: -.
 @media (prefers-reduced-motion: reduce) {
   .xpbar i, .reward { transition: none; animation: none; }
 }
+
+/* mot de passe visible, amis */
+.pass-row { position: relative; }
+.pass-row .name-input { padding-right: 96px; }
+.pass-eye { position: absolute; right: 8px; top: 14px; height: 36px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface); font-weight: 600; font-size: 14px; }
+.pass-eye[aria-pressed=true] { background: var(--blue); border-color: var(--blue); color: #fff; }
+.friends-panel { margin-bottom: 18px; }
+.friends-panel .input-row { margin-bottom: 6px; }
+.friends { list-style: none; margin: 0 0 8px; padding: 0; }
+.friends li { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.friends li:last-child { border-bottom: 0; }
+.friends .fr-who { flex: 1; display: grid; gap: 2px; font-weight: 600; }
+.friends .fr-who small { font-weight: 400; font-size: 13px; }
+.friends .tag { font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--bg); border: 1px solid var(--line); color: var(--muted); }
+.btn-mini { border: 1px solid var(--line); background: var(--bg); border-radius: 9px; padding: 6px 12px; font-weight: 600; font-size: 14px; color: var(--muted); }
+.btn-mini:hover { color: #c4321a; border-color: #c4321a; }
+.friends-panel .input-row .btn { width: auto; margin-top: 0; }

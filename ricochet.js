@@ -559,9 +559,9 @@
         <input class="name-input" id="acc-pseudo" maxlength="20" autocomplete="username" autocapitalize="off" spellcheck="false" value="${esc(signup ? (getName() && PSEUDO_RE.test(getName()) ? getName() : '') : last)}" placeholder="Ex. ExploraWiki">
         ${signup ? '<p class="hint acc-hint">3 à 20 caractères : lettres sans accent, chiffres, - et _.</p>' : ''}
         <label class="field-label" for="acc-pass">Mot de passe</label>
-        <input class="name-input" id="acc-pass" type="password" minlength="6" autocomplete="${signup ? 'new-password' : 'current-password'}">
+        <div class="pass-row"><input class="name-input" id="acc-pass" type="password" minlength="6" autocomplete="${signup ? 'new-password' : 'current-password'}"><button type="button" class="pass-eye" data-eye aria-pressed="false">Afficher</button></div>
         ${signup ? `<label class="field-label" for="acc-pass2">Confirme le mot de passe</label>
-        <input class="name-input" id="acc-pass2" type="password" minlength="6" autocomplete="new-password">
+        <div class="pass-row"><input class="name-input" id="acc-pass2" type="password" minlength="6" autocomplete="new-password"><button type="button" class="pass-eye" data-eye aria-pressed="false">Afficher</button></div>
         <p class="hint acc-warn">Pas d'e-mail, donc pas de récupération possible : garde bien ton mot de passe.</p>` : ''}
         <p class="form-error" id="acc-err" role="alert"></p>
         <div class="modal-actions"><button class="btn btn-primary" id="acc-go" type="submit">${signup ? 'Créer mon compte' : 'Se connecter'}</button></div>
@@ -571,6 +571,12 @@
     const first = $('#acc-pseudo').value ? $('#acc-pass') : $('#acc-pseudo');
     setTimeout(() => first.focus(), 30);
     $('#acc-guest').addEventListener('click', () => askName(then));
+    // Afficher / masquer le mot de passe (les deux champs à la fois)
+    $('#acc-form').querySelectorAll('[data-eye]').forEach((b) => b.addEventListener('click', () => {
+      const show = b.getAttribute('aria-pressed') !== 'true';
+      $('#acc-form').querySelectorAll('.pass-row input').forEach((i) => { i.type = show ? 'text' : 'password'; });
+      $('#acc-form').querySelectorAll('[data-eye]').forEach((x) => { x.setAttribute('aria-pressed', String(show)); x.textContent = show ? 'Masquer' : 'Afficher'; });
+    }));
     $('#acc-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const err = $('#acc-err'); const go = $('#acc-go');
@@ -703,6 +709,16 @@
           <ul class="badges">${BADGES.map(([k, n, d]) => `<li class="${(m.badges || []).includes(k) ? 'got' : ''}" title="${esc(d)}"><i class="bd bd-${k}"></i><b>${esc(n)}</b><small>${esc(d)}</small></li>`).join('')}</ul>
         </div>
       </div>
+      <div class="lobby-panel friends-panel">
+        <h2>Amis</h2>
+        <form class="input-row" id="fr-form">
+          <input id="fr-input" type="text" maxlength="20" placeholder="Pseudo d'un ami" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <button class="btn btn-primary" type="submit">Ajouter</button>
+        </form>
+        <p class="form-error" id="fr-err" role="alert"></p>
+        <ul class="friends" id="pf-friends"><li class="hint">Chargement…</li></ul>
+        <p class="hint">Tes amis apparaissent aussi dans l'onglet « Amis » du classement. Pas besoin qu'ils acceptent : c'est comme suivre un joueur.</p>
+      </div>
       <div class="lobby-panel shop-panel">
         <div class="shop-head"><h2>Boutique</h2><span class="pill">${coinsHtml(m.coins)} Liens</span></div>
         <div class="seg" id="seg-shop">${KINDS.map((k) => `<button type="button" data-v="${k}" aria-pressed="${k === shopTab}">${KIND_LABEL[k]}</button>`).join('')}</div>
@@ -716,6 +732,21 @@
     $('#seg-shop').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { shopTab = b.dataset.v; renderProfile(); } });
     $('#pf-logout').addEventListener('click', () => { logOut(); toast('Déconnecté.'); renderProfile(); });
     $('#pf-delete').addEventListener('click', confirmDelete);
+    $('#fr-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const inp = $('#fr-input'); const v = inp.value.trim();
+      if (!v) return;
+      $('#fr-err').textContent = '';
+      try { const name = await rpc('add_friend', { p: v }); inp.value = ''; toast(`${name} ajouté à tes amis.`); renderFriends(); }
+      catch (ex) { $('#fr-err').textContent = ex.message; }
+    });
+    $('#pf-friends').addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-unfriend]');
+      if (!b) return;
+      b.disabled = true;
+      try { await rpc('remove_friend', { p: b.dataset.unfriend }); renderFriends(); } catch (ex) { toast(ex.message, true); b.disabled = false; }
+    });
+    renderFriends();
 
     loadQuests().then((qs) => {
       if (my !== profileToken || !$('#pf-quests')) return;
@@ -730,6 +761,29 @@
       if (my !== profileToken || !$('#pf-shop')) return;
       $('#pf-shop').innerHTML = items.filter((it) => it.kind === shopTab).map(itemCard).join('') || '<p class="hint">Rien ici pour l\'instant.</p>';
     }).catch((e) => { if ($('#pf-shop')) $('#pf-shop').innerHTML = `<p class="hint">${esc(e.message)}</p>`; });
+  }
+
+  const ago = (ts) => {
+    if (!ts) return 'pas encore joué';
+    const m = Math.max(0, (Date.now() - new Date(ts).getTime()) / 60000);
+    if (m < 2) return 'joue en ce moment';
+    if (m < 60) return `a joué il y a ${Math.round(m)} min`;
+    if (m < 1440) return `a joué il y a ${Math.round(m / 60)} h`;
+    const d = Math.round(m / 1440);
+    return `a joué il y a ${d} jour${d > 1 ? 's' : ''}`;
+  };
+  async function renderFriends() {
+    const box = $('#pf-friends');
+    if (!box) return;
+    try {
+      const list = await rpc('my_friends');
+      if (!$('#pf-friends')) return;
+      box.innerHTML = list.length ? list.map((f) => `<li>
+          <div class="fr-who"><div>${nameHtml(f.pseudo, f.equipped)}${f.follows_me ? ' <span class="tag">t\'a ajouté</span>' : ''}</div>
+            <small class="muted">Niv. ${levelOf(f.xp)} · cote ${fmtNum(f.rating)} · ${fmtNum(f.week_points)} pts cette semaine${f.streak ? ` · série ${f.streak} j` : ''} · ${ago(f.last_played)}</small></div>
+          <button class="btn-mini" type="button" data-unfriend="${esc(f.pseudo)}" title="Retirer de tes amis">Retirer</button>
+        </li>`).join('') : '<li class="hint">Aucun ami pour l\'instant : ajoute-les avec leur pseudo.</li>';
+    } catch (e) { box.innerHTML = `<li class="hint">${esc(e.message)}</li>`; }
   }
 
   $('#pf').addEventListener('click', async (e) => {
@@ -1268,6 +1322,7 @@
   const BOARD_HINT = {
     world: 'Tous les joueurs avec un compte, classés par cote.',
     week: 'Points marqués depuis lundi (parcours choisis à la main exclus).',
+    friends: 'Toi et tes amis. Ajoute des amis depuis ton profil.',
     daily: 'Première tentative de chacun sur le défi du jour.',
     local: 'Les pseudos joués sans compte sur cet appareil.',
     history: 'Tes parties sur cet appareil.',
@@ -1310,6 +1365,15 @@
         () => db('profiles?select=pseudo,rating,xp,rounds,total_score,equipped&rounds=gt.0&order=rating.desc,xp.desc&limit=100', { auth: false }),
         (x, i) => { const tt = tierOf(x.rating); return `<tr class="${isMe(x) ? 'me' : ''}"><td class="pos">${i + 1}</td><td>${nameHtml(x.pseudo, x.equipped)}</td><td><span class="tier-badge"><i style="background:${tt.color}"></i>${tt.name}</span></td><td class="num">${levelOf(x.xp)}</td><td class="num"><b>${x.rating}</b></td><td class="num">${x.rounds ? fmtNum(x.total_score / x.rounds) : '–'}</td></tr>`; },
         'Personne n\'est encore classé. Crée un compte et joue une manche !');
+    } else if (boardTab === 'friends') {
+      if (!loggedIn()) { table.innerHTML = empty(1, 'Connecte-toi pour retrouver tes amis ici.'); return; }
+      online(5, '<tr><th>#</th><th>Joueur</th><th class="num">Niveau</th><th class="num">Cote</th><th class="num">Semaine</th></tr>',
+        () => rpc('my_friends').then((l) => {
+          const m = ACC.me;
+          return [...l, { pseudo: m.pseudo, equipped: m.equipped, xp: m.xp, rating: m.rating, week_points: null }].sort((a, b) => b.rating - a.rating);
+        }),
+        (x, i) => `<tr class="${isMe(x) ? 'me' : ''}"><td class="pos">${i + 1}</td><td>${nameHtml(x.pseudo, x.equipped)}</td><td class="num">${levelOf(x.xp)}</td><td class="num"><b>${x.rating}</b></td><td class="num">${x.week_points == null ? '–' : fmtNum(x.week_points)}</td></tr>`,
+        '');
     } else if (boardTab === 'week') {
       online(4, '<tr><th>#</th><th>Joueur</th><th class="num">Manches</th><th class="num">Points</th></tr>',
         () => rpc('weekly_board', {}, false),
