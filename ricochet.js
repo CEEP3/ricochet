@@ -985,11 +985,18 @@
     const code = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
     if (code.length !== 4) { toast('Le code du salon fait 4 caractères.', true); return; }
     try { await loadSupabase(); } catch (e) { toast(e.message, true); return; }
+    const keptRecap = sess.get('mprecap:' + code);
+    const keptId = sess.get('mp:' + code);
+    const keptHost = sess.get('mphost:' + code);
     leaveRoom();
+    if (keptId) sess.set('mp:' + code, keptId);
+    if (keptHost) sess.set('mphost:' + code, keptHost);
+    if (keptRecap) sess.set('mprecap:' + code, keptRecap);
     const saved = sess.get('mp:' + code);
     const savedHost = saved && saved.host && sess.get('mphost:' + code);
     MP.code = code;
     MP.myId = (saved && saved.id) || newId();
+    MP.recap = sess.get('mprecap:' + code) || null;
     if (savedHost) {
       // L'hôte a rechargé sa page : il reprend son salon là où il en était.
       Object.assign(MP, { role: 'host', players: savedHost.players, settings: savedHost.settings, phase: savedHost.phase, round: savedHost.round, nRounds: savedHost.nRounds, pair: savedHost.pair });
@@ -1022,8 +1029,8 @@
     const ch = MP.channel; const code = MP.code; const wasHost = MP.role === 'host' && MP.joined;
     if (wasHost && ch) broadcastMsg({ t: 'closed' });
     MP.timers.forEach((id) => { clearTimeout(id); clearInterval(id); });
-    Object.assign(MP, { channel: null, role: null, code: '', myId: '', joined: false, players: [], phase: 'lobby', state: null, paths: { round: -1, byId: {} }, timers: [], lastRes: null, starting: false, hostLastSeen: 0, lostToast: false });
-    if (code) { sess.del('mp:' + code); sess.del('mphost:' + code); }
+    Object.assign(MP, { channel: null, role: null, code: '', myId: '', joined: false, players: [], phase: 'lobby', state: null, recap: null, recapSent: false, timers: [], lastRes: null, starting: false, hostLastSeen: 0, lostToast: false });
+    if (code) { sess.del('mp:' + code); sess.del('mphost:' + code); sess.del('mprecap:' + code); }
     if (/salon=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
     if (ch) ch.alive = false;
     renderMultiCard();
@@ -1155,6 +1162,9 @@
     if (d.t === 'state') {
       if (!Array.isArray(d.players)) return;
       MP.state = d;
+      recapFromState(d);
+      if (d.phase === 'final' && !MP.recapSent) { MP.recapSent = true; resendPaths(); }
+      if (d.phase !== 'final') MP.recapSent = false;
       if (MP.role !== 'host') { MP.phase = d.phase; MP.round = d.round; MP.nRounds = d.nRounds; MP.settings = d.settings || MP.settings; }
       if (d.phase === 'final' && G && G.multi) {
         if (R && !R.done) recordMulti(finishRound(false));
@@ -1180,7 +1190,8 @@
 
   function beginMultiRound(d) {
     const pair = { start: String(d.pair.start).slice(0, 200), target: String(d.pair.target).slice(0, 200) };
-    MP.paths = { round: Number(d.round) || 0, byId: {} };
+    if (!Number(d.round) || !MP.recap) recapReset();
+    recapRound(Number(d.round) || 0, pair); saveRecap();
     // Manche précédente pas finie : comptée comme abandonnée.
     if (G && G.multi && R && !R.done) recordMulti(finishRound(false));
     G = null; R = null; clearInterval(tick);
@@ -1240,31 +1251,92 @@
     return { cls: 'won', txt: (p.prog.rank ? (p.prog.rank === 1 ? '1er' : p.prog.rank + 'e') + ' · ' : '') + fmtNum(p.prog.score) + ' pts' };
   }
 
-  // --- chemins des joueurs ---
-  // Chacun envoie son chemin quand il a fini la manche ; tout le monde les garde pour les afficher.
+  // --- récap des chemins ---
+  // Chaque joueur envoie son chemin à la fin de chaque manche, puis les renvoie tous à la fin de la partie
+  // (au cas où un message se serait perdu). Le récap est gardé dans l'onglet, même après un rechargement.
+  const ordinal = (n) => (n === 1 ? '1er' : n + 'e');
+  function recapReset() { MP.recap = { rounds: {}, names: {}, totals: {} }; MP.recapSent = false; saveRecap(); }
+  function recapRound(r, pair) {
+    if (!MP.recap) recapReset();
+    const k = String(r);
+    if (!MP.recap.rounds[k]) MP.recap.rounds[k] = { start: '', target: '', byId: {}, res: {} };
+    const x = MP.recap.rounds[k];
+    if (pair && pair.start) { x.start = String(pair.start).slice(0, 200); x.target = String(pair.target).slice(0, 200); }
+    return x;
+  }
+  function saveRecap() { if (MP.code && MP.recap) sess.set('mprecap:' + MP.code, MP.recap); }
+  const cleanPath = (arr) => arr.slice(0, 40).map((x) => String(x).slice(0, 80));
   function sharePath(res) {
     if (!inRoom()) return;
-    broadcastMsg({ t: 'path', round: G.mround, path: res.path.slice(0, 40).map((x) => String(x).slice(0, 80)), won: res.won, clicks: res.clicks, elapsed: res.elapsed });
+    broadcastMsg({ t: 'path', round: G.mround, start: res.start, target: res.target, path: cleanPath(res.path), won: res.won, clicks: res.clicks, elapsed: res.elapsed });
+  }
+  function resendPaths() {
+    if (!MP.recap) return;
+    for (const k of Object.keys(MP.recap.rounds)) {
+      const x = MP.recap.rounds[k]; const info = x.byId[MP.myId];
+      if (info) broadcastMsg({ t: 'path', round: Number(k), start: x.start, target: x.target, ...info });
+    }
   }
   function onPath(d) {
-    if (!MP.paths || Number(d.round) !== MP.paths.round || !Array.isArray(d.path) || !d.from) return;
-    MP.paths.byId[String(d.from)] = { path: d.path.slice(0, 40).map((x) => String(x).slice(0, 80)), won: !!d.won, clicks: Math.max(0, Number(d.clicks) || 0), elapsed: Math.max(0, Number(d.elapsed) || 0) };
+    if (!Array.isArray(d.path) || !d.from || !Number.isFinite(Number(d.round))) return;
+    const x = recapRound(Number(d.round), d.start ? { start: d.start, target: d.target } : null);
+    x.byId[String(d.from)] = { path: cleanPath(d.path), won: !!d.won, clicks: Math.max(0, Number(d.clicks) || 0), elapsed: Math.max(0, Number(d.elapsed) || 0) };
+    saveRecap();
     renderMultiRoundModal();
     renderLobby();
   }
+  function recapFromState(d) {
+    if (!MP.recap) recapReset();
+    for (const p of d.players) { MP.recap.names[p.id] = String(p.name).slice(0, 20); MP.recap.totals[p.id] = Number(p.total) || 0; }
+    if ((d.phase === 'playing' || d.phase === 'roundEnd') && d.pair) {
+      const x = recapRound(d.round, d.pair);
+      for (const p of d.players) if (p.prog && p.prog.done && !p.prog.late) x.res[p.id] = { rank: p.prog.rank || 0, score: p.prog.score || 0, won: !!p.prog.won };
+    }
+    saveRecap();
+  }
+  function pathItem(name, info, res, isMe) {
+    const who = `<b>${esc(name)}</b>${isMe ? ' (toi)' : ''}`;
+    const metaParts = [];
+    if (res) metaParts.push(res.won ? `${res.rank ? ordinal(res.rank) + ' · ' : ''}${fmtNum(res.score)} pts` : 'abandon');
+    if (info && info.won) metaParts.push(`${info.clicks} clic${info.clicks > 1 ? 's' : ''} · ${fmtTime(info.elapsed)}`);
+    if (info && !info.won && !res) metaParts.push('abandon');
+    const meta = metaParts.length ? ` · <span class="muted">${esc(metaParts.join(' · '))}</span>` : '';
+    return `<div class="path-item"><div class="path-who">${who}${meta}</div>${info ? routeHtml(info.path, info.won) : '<p class="hint" style="margin:0">Chemin pas encore reçu.</p>'}</div>`;
+  }
+  // Chemins de la manche en cours (tableau de fin de manche)
   function pathsHtml(st) {
-    if (!st || !MP.paths) return '';
+    if (!st || !MP.recap) return '';
+    const x = MP.recap.rounds[String(st.round)];
+    if (!x) return '';
     const order = st.players.slice().sort((a, b) => ((a.prog && a.prog.rank) || 99) - ((b.prog && b.prog.rank) || 99));
     const items = order.map((p) => {
-      const info = MP.paths.byId[p.id];
-      const who = `<b>${esc(p.name)}</b>${p.id === MP.myId ? ' (toi)' : ''}`;
-      if (!info) return (p.prog && p.prog.done) ? '' : `<div class="path-item"><div class="path-who">${who} · <span class="muted">en course…</span></div></div>`;
-      const rank = p.prog && p.prog.rank ? (p.prog.rank === 1 ? '1er' : p.prog.rank + 'e') : '';
-      const meta = info.won ? `${rank ? rank + ' · ' : ''}${info.clicks} clic${info.clicks > 1 ? 's' : ''} · ${fmtTime(info.elapsed)}` : 'abandon';
-      return `<div class="path-item"><div class="path-who">${who} · <span class="muted">${esc(meta)}</span></div>${routeHtml(info.path, info.won)}</div>`;
+      const info = x.byId[p.id];
+      if (!info && !(p.prog && p.prog.done)) return `<div class="path-item"><div class="path-who"><b>${esc(p.name)}</b> · <span class="muted">en course…</span></div></div>`;
+      return pathItem(p.name, info, x.res[p.id], p.id === MP.myId);
     }).join('');
     return items ? `<div class="paths"><h3>Les chemins</h3>${items}</div>` : '';
   }
+  // Récap complet d'un joueur, manche par manche
+  function showRecap(pid) {
+    if (!MP.recap) return;
+    const ids = Object.keys(MP.recap.names);
+    const name = MP.recap.names[pid] || 'Joueur';
+    const rounds = Object.keys(MP.recap.rounds).map(Number).sort((a, b) => a - b);
+    const tabs = ids.map((id) => `<button type="button" class="chip-btn" data-recap="${esc(id)}" aria-pressed="${id === pid}">${esc(MP.recap.names[id])}</button>`).join('');
+    const body = rounds.map((r) => {
+      const x = MP.recap.rounds[String(r)];
+      return `<div class="recap-round"><h3>Manche ${r + 1}${x.start ? ` · ${esc(x.start)} → ${esc(x.target)}` : ''}</h3>${pathItem(name, x.byId[pid], x.res[pid], pid === MP.myId)}</div>`;
+    }).join('') || '<p class="hint">Aucune manche jouée.</p>';
+    openModal(`<h2>Récap de ${esc(name)}</h2>
+      <p class="sub">${fmtNum(MP.recap.totals[pid] || 0)} points · ${rounds.length} manche${rounds.length > 1 ? 's' : ''}</p>
+      ${ids.length > 1 ? `<div class="recap-tabs">${tabs}</div>` : ''}
+      ${body}
+      <div class="modal-actions"><button class="btn btn-primary" id="recap-close" type="button">Fermer</button></div>`);
+    $('#modal-box').querySelectorAll('[data-recap]').forEach((b) => b.addEventListener('click', () => showRecap(b.dataset.recap)));
+    $('#recap-close').addEventListener('click', closeModal);
+  }
+  $('#lb-players').addEventListener('click', (e) => { const b = e.target.closest('[data-recap]'); if (b) showRecap(b.dataset.recap); });
+  $('#lb-paths').addEventListener('click', (e) => { const b = e.target.closest('[data-recap]'); if (b) showRecap(b.dataset.recap); });
 
   function renderRace() {
     const box = $('#race');
@@ -1336,7 +1408,7 @@
     $('#lb-players-title').textContent = final ? 'Classement final' : `Joueurs (${st.players.length}/${MAX_PLAYERS})`;
     $('#lb-players').innerHTML = list.map((p, i) => `<li class="${p.id === MP.myId ? 'me' : ''}${final && i === 0 ? ' gold' : ''}">
         <span class="pos">${showPts ? i + 1 : ''}</span>
-        <span class="nm">${esc(p.name)}</span>
+        ${final ? `<button type="button" class="nm nm-btn" data-recap="${esc(p.id)}" title="Voir ses chemins">${esc(p.name)}</button>` : `<span class="nm">${esc(p.name)}</span>`}
         ${p.host ? '<span class="tag">hôte</span>' : ''}${p.offline ? '<span class="tag">déconnecté</span>' : ''}${p.id === MP.myId ? '<span class="tag">toi</span>' : ''}
         ${showPts ? `<span class="pts">${fmtNum(p.total)}</span>` : ''}
       </li>`).join('');
@@ -1370,9 +1442,9 @@
     const act = document.activeElement;
     const keep = act && act.id && $('#lb-settings').contains(act) ? { id: act.id, a: act.selectionStart, b: act.selectionEnd } : null;
     const lp = $('#lb-paths');
-    const ph = final ? pathsHtml(st) : '';
-    lp.hidden = !ph;
-    lp.innerHTML = ph ? ph.replace('Les chemins', 'Les chemins de la dernière manche') : '';
+    lp.hidden = !final;
+    lp.innerHTML = final ? `<h2>Récap de la partie</h2><p class="hint">Clique sur un joueur pour voir son chemin à chaque manche.</p>
+      <div class="recap-tabs">${list.map((p) => `<button type="button" class="chip-btn" data-recap="${esc(p.id)}">${esc(p.name)}${p.id === MP.myId ? ' (toi)' : ''}</button>`).join('')}</div>` : '';
     $('#lb-settings').innerHTML = html;
     if (keep) { const el = document.getElementById(keep.id); if (el) { el.focus(); try { el.setSelectionRange(keep.a, keep.b); } catch { /* bouton */ } } }
     if (isHost) {

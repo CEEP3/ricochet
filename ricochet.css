@@ -258,6 +258,15 @@ h1, h2, h3 { font-family: "Space Grotesk", Inter, sans-serif; letter-spacing: -.
 .path-item .route-line { margin-bottom: 0; font-size: 13px; }
 .muted { color: var(--muted); }
 .lb-paths { margin-top: 18px; }
+.nm-btn { background: none; border: 0; padding: 0; text-align: left; color: inherit; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+.nm-btn:hover { color: var(--blue); text-decoration-color: currentColor; }
+.recap-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 16px; }
+.chip-btn { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 8px 14px; font-weight: 600; font-size: 14px; min-height: 40px; }
+.chip-btn:hover { border-color: var(--blue); }
+.chip-btn[aria-pressed=true] { background: var(--blue); border-color: var(--blue); color: #fff; }
+.recap-round { margin-bottom: 8px; }
+.recap-round h3 { font-size: 16px; margin: 10px 0 0; }
+.recap-round .path-item { border-top: 0; padding-top: 6px; }
 .live-table { width: 100%; border-collapse: collapse; margin-bottom: 18px; font-size: 15px; }
 .live-table td { padding: 8px 6px; border-bottom: 1px solid var(--line); }
 .live-table td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
