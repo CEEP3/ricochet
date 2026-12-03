@@ -225,18 +225,24 @@
   let R = null; // manche en cours
   let tick = 0;
 
+  // Barème : seul le temps compte, pas le nombre de pages visitées.
+  // 100 % jusqu'à 20 s, puis baisse douce (−1 % toutes les 6 s), jamais sous 40 %.
+  // Ex. : 1 min ≈ 4 670, 2 min ≈ 4 170, 3 min ≈ 3 670, 5 min ≈ 2 670, au-delà de 6 min 20 : 2 000.
+  function timeFactor(ms) { return Math.min(1, Math.max(0.4, 1 - (ms / 1000 - 20) / 600)); }
   function roundScore(r) {
     if (!r.won) return 0;
-    const clicks = Math.max(1, r.clicks);
-    const secs = r.elapsed / 1000;
-    const clickFactor = Math.pow(0.92, clicks - 1);
-    const timeFactor = Math.max(0.3, 1 - secs / 600);
-    const cheatFactor = Math.pow(0.9, r.cheats);
-    return Math.round(MAX_ROUND * clickFactor * timeFactor * cheatFactor);
+    return Math.round(MAX_ROUND * timeFactor(r.elapsed) * Math.pow(0.9, r.cheats || 0));
   }
+  // En multijoueur, l'ordre d'arrivée compte : 3 000 points selon la place, 2 000 selon le temps.
+  function multiScore(rank, nPlayers, ms, cheats) {
+    const place = nPlayers > 1 ? 1 - (rank - 1) / nPlayers : 1;
+    return Math.round((3000 * place + 2000 * timeFactor(ms)) * Math.pow(0.9, cheats || 0));
+  }
+  // Variation de cote : une manche à ~3 500 points ne fait rien bouger.
+  function ratingDelta(score, won) { return won ? Math.round((score - 3500) / 60) : -20; }
   function liveScore() {
     if (!R) return 0;
-    return roundScore({ ...R, won: true, clicks: Math.max(1, R.clicks + 1), elapsed: elapsed() });
+    return roundScore({ ...R, won: true, elapsed: elapsed() });
   }
 
   function elapsed() { return R ? R.elapsed + (R.activeSince ? performance.now() - R.activeSince : 0) : 0; }
@@ -522,7 +528,7 @@
     const p = profile(G.player);
     const before = p.rating;
     let delta = 0;
-    for (const r of G.results) delta += r.won ? Math.round((r.score - 2500) / 100) : -15;
+    for (const r of G.results) delta += ratingDelta(r.score, r.won);
     const dailyAlready = G.mode === 'daily' && store.get('daily:' + todayKey(), null);
     if (dailyAlready) delta = 0; // seule la première tentative du jour compte
     p.rating = Math.max(0, before + delta);
@@ -1030,7 +1036,7 @@
   // --- côté hôte ---
   function snapshot() {
     return {
-      t: 'state', code: MP.code, phase: MP.phase, round: MP.round, nRounds: MP.nRounds, settings: { ...MP.settings }, pair: MP.pair,
+      t: 'state', code: MP.code, phase: MP.phase, round: MP.round, nRounds: MP.nRounds, settings: { diff: MP.settings.diff, rounds: MP.settings.rounds, mode: MP.settings.mode || 'random' }, pair: MP.pair,
       players: MP.players.map(({ id, name, host, total, prog, offline }) => ({ id, name, host, total, prog, offline: !!offline })),
     };
   }
@@ -1073,8 +1079,11 @@
     if (!p) return;
     if (d.t === 'prog' && MP.phase === 'playing' && Number(d.round) === MP.round) {
       if (p.prog && p.prog.done) return; // manche déjà terminée pour lui
-      const score = Math.max(0, Math.min(MAX_ROUND, Math.round(Number(d.score) || 0)));
-      p.prog = { clicks: Math.max(0, Math.round(Number(d.clicks) || 0)), elapsed: Math.max(0, Math.round(Number(d.elapsed) || 0)), done: !!d.done, won: !!d.won && !!d.done, score: d.done ? score : 0 };
+      const won = !!d.won && !!d.done;
+      const elapsedMs = Math.max(0, Math.round(Number(d.elapsed) || 0));
+      const rank = won ? MP.players.filter((x) => x.prog && x.prog.won).length + 1 : 0;
+      const score = won ? multiScore(rank, MP.roundPlayers || MP.players.length, elapsedMs, Math.max(0, Number(d.cheats) || 0)) : 0;
+      p.prog = { clicks: Math.max(0, Math.round(Number(d.clicks) || 0)), elapsed: elapsedMs, done: !!d.done, won, score, rank };
       if (p.prog.done) p.total += p.prog.score;
       checkRoundEnd();
       pushState();
@@ -1086,7 +1095,19 @@
     MP.starting = true;
     renderLobby(); renderMultiRoundModal();
     const round = next ? MP.round + 1 : 0;
+    const custom = MP.settings.mode === 'custom' && !next;
     let pair = null;
+    if (custom) {
+      const a = (MP.settings.start || '').trim(); const b = (MP.settings.target || '').trim();
+      try {
+        if (!a || !b) throw new Error('Choisis un article de départ et un article d\'arrivée.');
+        const [s, t] = await Promise.all([summary(a), summary(b)]);
+        if (norm(s.title) === norm(t.title)) throw new Error('Le départ et l\'arrivée sont le même article.');
+        pair = { start: s.title, target: t.title };
+      } catch (e) {
+        MP.starting = false; toast(e.message || 'Article introuvable.', true); renderLobby(); return;
+      }
+    }
     for (let i = 0; i < 3 && !pair; i++) {
       try {
         const p = await makePair(MP.settings.diff);
@@ -1096,7 +1117,8 @@
     }
     MP.starting = false;
     if (!pair || MP.role !== 'host') { toast('Wikipédia ne répond pas, réessaie.', true); renderLobby(); renderMultiRoundModal(); return; }
-    if (!next) { MP.nRounds = Number(MP.settings.rounds) || 3; MP.players.forEach((p) => { p.total = 0; }); }
+    if (!next) { MP.nRounds = custom ? 1 : Number(MP.settings.rounds) || 3; MP.players.forEach((p) => { p.total = 0; }); }
+    MP.roundPlayers = MP.players.length;
     MP.round = round; MP.pair = pair; MP.phase = 'playing';
     MP.players.forEach((p) => { p.prog = null; });
     broadcastMsg({ t: 'start', pair, round, nRounds: MP.nRounds });
@@ -1183,7 +1205,7 @@
 
   function mpProgress() {
     if (!G || !G.multi || !R || !inRoom()) return;
-    const msg = { t: 'prog', round: G.mround, clicks: R.clicks, elapsed: Math.round(elapsed()), done: R.done, won: R.won, score: R.done ? roundScore(R) : 0 };
+    const msg = { t: 'prog', round: G.mround, clicks: R.clicks, elapsed: Math.round(elapsed()), done: R.done, won: R.won, cheats: R.cheats };
     if (MP.role === 'host') hostHandle(MP.myId, msg);
     else broadcastMsg(msg);
   }
@@ -1191,7 +1213,7 @@
   function recordMulti(res) {
     if (!res) return;
     const p = profile(G ? G.player : getName());
-    const delta = res.won ? Math.round((res.score - 2500) / 100) : -15;
+    const delta = ratingDelta(res.score, res.won);
     p.rating = Math.max(0, p.rating + delta);
     p.peak = Math.max(p.peak || 1000, p.rating);
     p.games++; p.rounds++; p.wins += res.won ? 1 : 0; p.totalScore += res.score;
@@ -1213,7 +1235,7 @@
     if (p.prog.late) return { cls: 'lost', txt: 'arrivé en cours' };
     if (!p.prog.done) return { cls: '', txt: p.prog.clicks + ' clic' + (p.prog.clicks > 1 ? 's' : '') };
     if (!p.prog.won) return { cls: 'lost', txt: 'abandon' };
-    return { cls: 'won', txt: fmtNum(p.prog.score) + ' pts' };
+    return { cls: 'won', txt: (p.prog.rank ? (p.prog.rank === 1 ? '1er' : p.prog.rank + 'e') + ' · ' : '') + fmtNum(p.prog.score) + ' pts' };
   }
 
   function renderRace() {
@@ -1240,6 +1262,8 @@
     const st = MP.state;
     if (!box || $('#modal').hidden || !st || !MP.lastRes) return;
     const res = MP.lastRes;
+    const meP = st.players.find((p) => p.id === MP.myId);
+    const myRound = meP && meP.prog;
     const roundPlayers = st.players.slice().sort((a, b) => {
       const sa = a.prog && a.prog.done ? a.prog.score : -1; const sb = b.prog && b.prog.done ? b.prog.score : -1;
       return sb - sa;
@@ -1249,7 +1273,7 @@
     const isHost = MP.role === 'host';
     const rows = roundPlayers.map((p, i) => {
       const s = statusOf(p);
-      return `<tr class="${p.id === MP.myId ? 'me' : ''}"><td>${i + 1}</td><td>${esc(p.name)}</td><td class="num">${esc(s.txt)}${p.prog && p.prog.done && p.prog.won ? ' · ' + p.prog.clicks + ' clics · ' + fmtTime(p.prog.elapsed) : ''}</td><td class="num"><b>${fmtNum(p.total)}</b></td></tr>`;
+      return `<tr class="${p.id === MP.myId ? 'me' : ''}"><td>${i + 1}</td><td>${esc(p.name)}</td><td class="num">${esc(s.txt)}${p.prog && p.prog.done && p.prog.won ? ' · ' + p.prog.clicks + (p.prog.clicks > 1 ? ' clics · ' : ' clic · ') + fmtTime(p.prog.elapsed) : ''}</td><td class="num"><b>${fmtNum(p.total)}</b></td></tr>`;
     }).join('');
     let actions;
     if (isHost) {
@@ -1261,7 +1285,8 @@
     box.innerHTML = `
       <h2>${res.won ? 'Cible atteinte !' : 'Manche abandonnée'}</h2>
       <p class="sub">Manche ${st.round + 1}/${st.nRounds} · ${esc(res.start)} → ${esc(res.target)}</p>
-      <div class="big-score">${fmtNum(res.score)} <small>/ ${fmtNum(MAX_ROUND)}</small></div>
+      <div class="big-score">${myRound && myRound.done ? fmtNum(myRound.score) : '…'} <small>/ ${fmtNum(MAX_ROUND)}</small></div>
+      ${myRound && myRound.won && myRound.rank ? `<p class="sub">${myRound.rank === 1 ? 'Premier arrivé !' : `Arrivé ${myRound.rank}e`} · ${fmtTime(myRound.elapsed)}</p>` : ''}
       ${routeHtml(res.path, res.won)}
       <h3 style="margin:4px 0 8px">Classement de la manche</h3>
       <div class="scroll"><table class="live-table"><tr><td></td><td><b>Joueur</b></td><td class="num"><b>Manche</b></td><td class="num"><b>Total</b></td></tr>${rows}</table></div>
@@ -1290,23 +1315,47 @@
     const playing = st.phase === 'playing' || st.phase === 'roundEnd';
     let html;
     if (isHost) {
+      const custom = MP.settings.mode === 'custom';
       html = `<h2>${final ? 'Nouvelle partie' : 'Réglages'}</h2>
+        <label class="field-label">Parcours</label>
+        <div class="seg" id="mp-mode"><button type="button" data-v="random" aria-pressed="${!custom}">Tirage au sort</button><button type="button" data-v="custom" aria-pressed="${custom}">Choisir le parcours</button></div>
+        ${custom ? `
+        <p class="hint">Une manche. Les autres joueurs ne découvrent le parcours qu'au départ.</p>
+        <label class="field-label" for="mp-in-start">Départ</label>
+        <div class="input-row"><input id="mp-in-start" type="text" placeholder="France" autocomplete="off" value="${esc(MP.settings.start || '')}"><button class="btn-icon" type="button" data-mprand="start" title="Article au hasard">⟳</button></div>
+        <label class="field-label" for="mp-in-target">Arrivée</label>
+        <div class="input-row"><input id="mp-in-target" type="text" placeholder="Astéroïde" autocomplete="off" value="${esc(MP.settings.target || '')}"><button class="btn-icon" type="button" data-mprand="target" title="Article au hasard">⟳</button></div>` : `
         <label class="field-label">Difficulté</label>
         <div class="seg" id="mp-diff">${['facile', 'normal', 'expert'].map((v) => `<button type="button" data-v="${v}" aria-pressed="${st.settings.diff === v}">${DIFF_LABEL[v]}</button>`).join('')}</div>
         <p class="hint">${esc(DIFF_HINT[st.settings.diff] || '')}</p>
         <label class="field-label">Manches</label>
-        <div class="seg" id="mp-rounds">${[1, 3, 5].map((v) => `<button type="button" data-v="${v}" aria-pressed="${Number(st.settings.rounds) === v}">${v} manche${v > 1 ? 's' : ''}</button>`).join('')}</div>
+        <div class="seg" id="mp-rounds">${[1, 3, 5].map((v) => `<button type="button" data-v="${v}" aria-pressed="${Number(st.settings.rounds) === v}">${v} manche${v > 1 ? 's' : ''}</button>`).join('')}</div>`}
         ${playing ? '<p class="hint">Une partie est en cours.</p>' : ''}
         <button class="btn btn-primary" id="mp-start" type="button" ${MP.starting || playing ? 'disabled' : ''}>${MP.starting ? 'Tirage en cours…' : st.players.length < 2 ? 'Lancer (en attente d\'amis)' : 'Lancer la partie'}</button>`;
     } else {
       html = `<h2>${final ? 'Partie terminée' : 'En attente'}</h2>
         <p>${final ? 'L\'hôte peut relancer une partie.' : playing ? 'Une manche est en cours : tu rejoindras la suivante.' : 'L\'hôte va lancer la partie.'}</p>
-        <p class="hint">Difficulté : ${esc(diffTxt)} · ${Number(st.settings.rounds) || 3} manche${Number(st.settings.rounds) > 1 ? 's' : ''}</p>`;
+        <p class="hint">${st.settings.mode === 'custom' ? 'Parcours choisi par l\'hôte · 1 manche' : `Tirage au sort · ${esc(diffTxt)} · ${Number(st.settings.rounds) || 3} manche${Number(st.settings.rounds) > 1 ? 's' : ''}`}</p>`;
     }
+    // Le salon se redessine souvent : on garde le champ en cours de saisie et la position du curseur.
+    const act = document.activeElement;
+    const keep = act && act.id && $('#lb-settings').contains(act) ? { id: act.id, a: act.selectionStart, b: act.selectionEnd } : null;
     $('#lb-settings').innerHTML = html;
+    if (keep) { const el = document.getElementById(keep.id); if (el) { el.focus(); try { el.setSelectionRange(keep.a, keep.b); } catch { /* bouton */ } } }
     if (isHost) {
-      $('#mp-diff').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; MP.settings.diff = b.dataset.v; pushState(); });
-      $('#mp-rounds').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; MP.settings.rounds = Number(b.dataset.v); pushState(); });
+      const seg = (id, fn) => { const el = $(id); if (el) el.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) fn(b.dataset.v); }); };
+      seg('#mp-mode', (v) => { MP.settings.mode = v; pushState(); renderLobby(); });
+      seg('#mp-diff', (v) => { MP.settings.diff = v; pushState(); });
+      seg('#mp-rounds', (v) => { MP.settings.rounds = Number(v); pushState(); });
+      for (const k of ['start', 'target']) {
+        const inp = $('#mp-in-' + k);
+        if (inp) inp.addEventListener('input', () => { MP.settings[k] = inp.value; });
+      }
+      $('#lb-settings').querySelectorAll('[data-mprand]').forEach((b) => b.addEventListener('click', async () => {
+        b.disabled = true;
+        try { MP.settings[b.dataset.mprand] = Math.random() < 0.5 ? await poolArticle() : await randomArticle(); renderLobby(); }
+        catch { toast('Wikipédia ne répond pas.', true); b.disabled = false; }
+      }));
       $('#mp-start').addEventListener('click', () => hostStart(false));
     }
   }
