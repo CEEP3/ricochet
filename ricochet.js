@@ -482,7 +482,7 @@
   }
 
   function showRoundResult(res) {
-    if (G.multi) { if (!res.recorded) { res.recorded = true; recordMulti(res); } showMultiRound(res); return; }
+    if (G.multi) { if (!res.recorded) { res.recorded = true; recordMulti(res); sharePath(res); } showMultiRound(res); return; }
     const last = G.idx >= G.pairs.length - 1;
     const pct = (res.score / MAX_ROUND) * 100;
     openModal(`
@@ -928,6 +928,7 @@
     if (!d || typeof d !== 'object') return;
     if (d.t === 'hello' || d.t === 'prog') { if (MP.role === 'host') hostHandle(String(d.from || ''), d); return; }
     if (d.to && d.to !== MP.myId) return;
+    if (d.t === 'path') { onPath(d); return; }
     if (MP.role === 'host' && d.from !== MP.myId) {
       if (d.t === 'state') toast('Un autre hôte utilise ce code de salon.', true);
       return; // l'hôte ne suit que ses propres messages
@@ -1021,7 +1022,7 @@
     const ch = MP.channel; const code = MP.code; const wasHost = MP.role === 'host' && MP.joined;
     if (wasHost && ch) broadcastMsg({ t: 'closed' });
     MP.timers.forEach((id) => { clearTimeout(id); clearInterval(id); });
-    Object.assign(MP, { channel: null, role: null, code: '', myId: '', joined: false, players: [], phase: 'lobby', state: null, timers: [], lastRes: null, starting: false, hostLastSeen: 0, lostToast: false });
+    Object.assign(MP, { channel: null, role: null, code: '', myId: '', joined: false, players: [], phase: 'lobby', state: null, paths: { round: -1, byId: {} }, timers: [], lastRes: null, starting: false, hostLastSeen: 0, lostToast: false });
     if (code) { sess.del('mp:' + code); sess.del('mphost:' + code); }
     if (/salon=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
     if (ch) ch.alive = false;
@@ -1179,6 +1180,7 @@
 
   function beginMultiRound(d) {
     const pair = { start: String(d.pair.start).slice(0, 200), target: String(d.pair.target).slice(0, 200) };
+    MP.paths = { round: Number(d.round) || 0, byId: {} };
     // Manche précédente pas finie : comptée comme abandonnée.
     if (G && G.multi && R && !R.done) recordMulti(finishRound(false));
     G = null; R = null; clearInterval(tick);
@@ -1238,6 +1240,32 @@
     return { cls: 'won', txt: (p.prog.rank ? (p.prog.rank === 1 ? '1er' : p.prog.rank + 'e') + ' · ' : '') + fmtNum(p.prog.score) + ' pts' };
   }
 
+  // --- chemins des joueurs ---
+  // Chacun envoie son chemin quand il a fini la manche ; tout le monde les garde pour les afficher.
+  function sharePath(res) {
+    if (!inRoom()) return;
+    broadcastMsg({ t: 'path', round: G.mround, path: res.path.slice(0, 40).map((x) => String(x).slice(0, 80)), won: res.won, clicks: res.clicks, elapsed: res.elapsed });
+  }
+  function onPath(d) {
+    if (!MP.paths || Number(d.round) !== MP.paths.round || !Array.isArray(d.path) || !d.from) return;
+    MP.paths.byId[String(d.from)] = { path: d.path.slice(0, 40).map((x) => String(x).slice(0, 80)), won: !!d.won, clicks: Math.max(0, Number(d.clicks) || 0), elapsed: Math.max(0, Number(d.elapsed) || 0) };
+    renderMultiRoundModal();
+    renderLobby();
+  }
+  function pathsHtml(st) {
+    if (!st || !MP.paths) return '';
+    const order = st.players.slice().sort((a, b) => ((a.prog && a.prog.rank) || 99) - ((b.prog && b.prog.rank) || 99));
+    const items = order.map((p) => {
+      const info = MP.paths.byId[p.id];
+      const who = `<b>${esc(p.name)}</b>${p.id === MP.myId ? ' (toi)' : ''}`;
+      if (!info) return (p.prog && p.prog.done) ? '' : `<div class="path-item"><div class="path-who">${who} · <span class="muted">en course…</span></div></div>`;
+      const rank = p.prog && p.prog.rank ? (p.prog.rank === 1 ? '1er' : p.prog.rank + 'e') : '';
+      const meta = info.won ? `${rank ? rank + ' · ' : ''}${info.clicks} clic${info.clicks > 1 ? 's' : ''} · ${fmtTime(info.elapsed)}` : 'abandon';
+      return `<div class="path-item"><div class="path-who">${who} · <span class="muted">${esc(meta)}</span></div>${routeHtml(info.path, info.won)}</div>`;
+    }).join('');
+    return items ? `<div class="paths"><h3>Les chemins</h3>${items}</div>` : '';
+  }
+
   function renderRace() {
     const box = $('#race');
     const st = MP.state;
@@ -1273,7 +1301,7 @@
     const isHost = MP.role === 'host';
     const rows = roundPlayers.map((p, i) => {
       const s = statusOf(p);
-      return `<tr class="${p.id === MP.myId ? 'me' : ''}"><td>${i + 1}</td><td>${esc(p.name)}</td><td class="num">${esc(s.txt)}${p.prog && p.prog.done && p.prog.won ? ' · ' + p.prog.clicks + (p.prog.clicks > 1 ? ' clics · ' : ' clic · ') + fmtTime(p.prog.elapsed) : ''}</td><td class="num"><b>${fmtNum(p.total)}</b></td></tr>`;
+      return `<tr class="${p.id === MP.myId ? 'me' : ''}"><td>${i + 1}</td><td>${esc(p.name)}</td><td class="num">${esc(s.txt)}</td><td class="num"><b>${fmtNum(p.total)}</b></td></tr>`;
     }).join('');
     let actions;
     if (isHost) {
@@ -1290,6 +1318,7 @@
       ${routeHtml(res.path, res.won)}
       <h3 style="margin:4px 0 8px">Classement de la manche</h3>
       <div class="scroll"><table class="live-table"><tr><td></td><td><b>Joueur</b></td><td class="num"><b>Manche</b></td><td class="num"><b>Total</b></td></tr>${rows}</table></div>
+      ${pathsHtml(st)}
       <div class="modal-actions">${actions}</div>`;
     const btn = $('#mp-next');
     if (btn) btn.addEventListener('click', () => { if (last) hostFinish(); else hostStart(true); });
@@ -1340,6 +1369,10 @@
     // Le salon se redessine souvent : on garde le champ en cours de saisie et la position du curseur.
     const act = document.activeElement;
     const keep = act && act.id && $('#lb-settings').contains(act) ? { id: act.id, a: act.selectionStart, b: act.selectionEnd } : null;
+    const lp = $('#lb-paths');
+    const ph = final ? pathsHtml(st) : '';
+    lp.hidden = !ph;
+    lp.innerHTML = ph ? ph.replace('Les chemins', 'Les chemins de la dernière manche') : '';
     $('#lb-settings').innerHTML = html;
     if (keep) { const el = document.getElementById(keep.id); if (el) { el.focus(); try { el.setSelectionRange(keep.a, keep.b); } catch { /* bouton */ } } }
     if (isHost) {

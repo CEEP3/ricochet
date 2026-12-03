@@ -251,6 +251,13 @@ h1, h2, h3 { font-family: "Space Grotesk", Inter, sans-serif; letter-spacing: -.
 .countdown { text-align: center; padding: 10px 0; }
 .cd-num { font: 700 120px/1 "Space Grotesk", sans-serif; color: var(--coral); margin: 10px 0 18px; }
 .countdown .route-line { justify-content: center; }
+.paths { margin: 4px 0 18px; }
+.paths h3 { margin: 0 0 10px; }
+.path-item { padding: 10px 0; border-top: 1px solid var(--line); }
+.path-who { font-size: 14px; margin-bottom: 6px; }
+.path-item .route-line { margin-bottom: 0; font-size: 13px; }
+.muted { color: var(--muted); }
+.lb-paths { margin-top: 18px; }
 .live-table { width: 100%; border-collapse: collapse; margin-bottom: 18px; font-size: 15px; }
 .live-table td { padding: 8px 6px; border-bottom: 1px solid var(--line); }
 .live-table td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
