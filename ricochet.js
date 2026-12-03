@@ -794,143 +794,239 @@
   window.addEventListener('beforeunload', (e) => { if (R && !R.done) { e.preventDefault(); e.returnValue = ''; } });
   window.addEventListener('hashchange', () => { readChallenge(); readRoomHash(); });
 
-  // ---------- Multijoueur : connexion directe entre navigateurs (PeerJS) ----------
-  // L'hôte détient l'état du salon et le renvoie à tous ; chaque joueur envoie sa progression à l'hôte.
-  const PEERJS_URL = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';
+  // ---------- Multijoueur : salons temps réel via Supabase Realtime ----------
+  // Un canal par salon. L'hôte détient l'état et le diffuse ; chaque joueur envoie sa progression.
+  // La présence Supabase signale qui est connecté ; un joueur qui recharge la page retrouve sa place.
+  const SUPABASE_URL = 'https://dyrmbcckbwqzycmqgwuf.supabase.co';
+  const SUPABASE_KEY = 'sb_publishable_MocVokSgC4FXklYDqzKXWA_1RdV79XT'; // clé publique, faite pour être dans le site
+  const SUPABASE_JS = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/dist/umd/supabase.js';
   const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   const MAX_PLAYERS = 8;
-  const MP = { peer: null, role: null, code: '', myId: '', conns: new Map(), hostConn: null, players: [], settings: { diff: 'facile', rounds: 3 }, phase: 'lobby', round: 0, nRounds: 3, pair: null, state: null, lastRes: null, starting: false };
+  const OFFLINE_DROP_MS = 90000; // un joueur absent plus longtemps quitte le salon
+  const HOST_GONE_MS = 25000; // sans hôte pendant ce délai, le salon est fermé
+  const MP = { channel: null, role: null, code: '', myId: '', joined: false, players: [], settings: { diff: 'facile', rounds: 3 }, phase: 'lobby', round: 0, nRounds: 3, pair: null, state: null, lastRes: null, starting: false, timers: [], hostLastSeen: 0, lostToast: false };
 
-  function peerOptions() {
-    // ?peer=hote:port permet d'utiliser son propre serveur PeerJS (tests, réseau local)
-    const m = location.search.match(/[?&]peer=([\w.-]+):(\d+)/);
-    return m ? { host: m[1], port: Number(m[2]), path: '/', secure: false, debug: 0 } : { debug: 0 };
-  }
-  let peerLib = null;
-  function loadPeer() {
-    if (window.Peer) return Promise.resolve();
-    if (!peerLib) {
-      peerLib = new Promise((ok, ko) => {
+  let sbClient = null; let sbLoading = null;
+  function loadSupabase() {
+    if (sbClient) return Promise.resolve(sbClient);
+    if (!sbLoading) {
+      sbLoading = new Promise((ok, ko) => {
+        const done = () => {
+          try { sbClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: false, autoRefreshToken: false }, realtime: { params: { eventsPerSecond: 20 } } }); ok(sbClient); }
+          catch (e) { sbLoading = null; ko(new Error('Module multijoueur indisponible.')); }
+        };
+        if (window.supabase && window.supabase.createClient) { done(); return; }
         const sc = document.createElement('script');
-        sc.src = PEERJS_URL; sc.onload = ok;
-        sc.onerror = () => { peerLib = null; ko(new Error('Impossible de charger le module multijoueur.')); };
+        sc.src = SUPABASE_JS; sc.onload = done;
+        sc.onerror = () => { sbLoading = null; ko(new Error('Impossible de charger le module multijoueur. Vérifie ta connexion.')); };
         document.head.appendChild(sc);
       });
     }
-    return peerLib;
+    return sbLoading;
   }
-  const newCode = () => Array.from({ length: 4 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
-  const peerId = (code) => 'ricochet-salon-' + code;
-  const inRoom = () => !!(MP.peer && (MP.role === 'host' || MP.myId));
 
+  const newCode = () => Array.from({ length: 4 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
+  const newId = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+  const inRoom = () => !!(MP.channel && MP.joined);
+  const sess = {
+    get(k) { try { return JSON.parse(sessionStorage.getItem('ricochet:' + k) || 'null'); } catch { return null; } },
+    set(k, v) { try { sessionStorage.setItem('ricochet:' + k, JSON.stringify(v)); } catch { /* indisponible */ } },
+    del(k) { try { sessionStorage.removeItem('ricochet:' + k); } catch { /* indisponible */ } },
+  };
   function mpStatus(msg) { const el = $('#mp-status'); if (el) el.textContent = msg; }
+  function later(fn, ms) { const id = setTimeout(fn, ms); MP.timers.push(id); return id; }
+  function every(fn, ms) { const id = setInterval(fn, ms); MP.timers.push(id); return id; }
+
+  function presenceList() {
+    const st = MP.channel ? MP.channel.presenceState() : {};
+    const out = [];
+    for (const k of Object.keys(st)) for (const m of st[k] || []) out.push({ key: k, ...m });
+    return out;
+  }
+
+  // Ouvre le canal du salon ; onReady est appelé une fois abonné.
+  function openChannel(code, onReady) {
+    const ch = sbClient.channel('ricochet-salon-' + code, { config: { broadcast: { self: true, ack: false }, presence: { key: MP.myId } } });
+    MP.channel = ch;
+    ch.on('broadcast', { event: 'm' }, ({ payload }) => { if (MP.channel === ch) route(payload); });
+    ch.on('presence', { event: 'sync' }, () => { if (MP.channel === ch) onPresence(); });
+    let first = true;
+    ch.subscribe((status) => {
+      if (MP.channel !== ch) return;
+      if (status === 'SUBSCRIBED') {
+        ch.track({ id: MP.myId, name: getName(), host: MP.role === 'host' }).catch(() => {});
+        if (!first) { MP.lostToast = false; toast('Reconnecté au salon.'); if (MP.role === 'guest') sendHello(); else pushState(); }
+        if (first) { first = false; onReady(); }
+      } else if ((status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') && !first && !MP.lostToast) {
+        MP.lostToast = true; toast('Connexion perdue, reconnexion…', true);
+      } else if ((status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') && first) {
+        // supabase-js réessaie tout seul ; on prévient si ça dure
+        later(() => { if (MP.channel === ch && first) { toast('Le serveur multijoueur ne répond pas. Réessaie dans un instant.', true); leaveRoom(); showScreen('home'); } }, 12000);
+      }
+    });
+  }
+
+  function broadcastMsg(msg) {
+    if (!MP.channel) return;
+    MP.channel.send({ type: 'broadcast', event: 'm', payload: { ...msg, from: MP.myId } }).catch(() => {});
+  }
+
+  // Aiguillage des messages reçus
+  function route(d) {
+    if (!d || typeof d !== 'object') return;
+    if (d.t === 'hello' || d.t === 'prog') { if (MP.role === 'host') hostHandle(String(d.from || ''), d); return; }
+    if (d.to && d.to !== MP.myId) return;
+    if (MP.role === 'host' && d.from !== MP.myId) {
+      if (d.t === 'state') toast('Un autre hôte utilise ce code de salon.', true);
+      return; // l'hôte ne suit que ses propres messages
+    }
+    onMsg(d);
+  }
+
+  function onPresence() {
+    const list = presenceList();
+    if (MP.role === 'host') {
+      const online = new Set(list.map((p) => p.id));
+      let changed = false;
+      for (const p of MP.players) {
+        if (p.id === MP.myId) continue;
+        const off = !online.has(p.id);
+        if (off && !p.offline) { p.offline = Date.now(); changed = true; }
+        if (!off && p.offline) { p.offline = 0; changed = true; }
+      }
+      if (changed) { checkRoundEnd(); pushState(); }
+    } else if (list.some((p) => p.host)) {
+      MP.hostLastSeen = Date.now();
+    }
+  }
 
   async function createRoom() {
-    try { await loadPeer(); } catch (e) { toast(e.message, true); return; }
+    try { await loadSupabase(); } catch (e) { toast(e.message, true); return; }
     leaveRoom();
     mpStatus('Création du salon…');
-    MP.role = 'host'; MP.myId = 'host'; MP.phase = 'lobby'; MP.round = 0; MP.pair = null;
-    MP.players = [{ id: 'host', name: getName(), host: true, total: 0, prog: null }];
-    const open = (attempt) => {
-      MP.code = newCode();
-      const peer = new window.Peer(peerId(MP.code), peerOptions());
-      MP.peer = peer;
-      peer.on('open', () => { pushState(); showScreen('lobby'); renderMultiCard(); });
-      peer.on('error', (e) => {
-        if (e.type === 'unavailable-id' && attempt < 4) { peer.destroy(); open(attempt + 1); return; }
-        if (e.type === 'peer-unavailable') return; // un joueur parti
-        mpError(e);
-      });
-      peer.on('connection', (conn) => {
-        conn.on('data', (d) => hostHandle(conn.peer, d, conn));
-        conn.on('close', () => dropPlayer(conn.peer));
-        conn.on('error', () => dropPlayer(conn.peer));
-      });
-      peer.on('disconnected', () => { try { peer.reconnect(); } catch { /* déjà détruit */ } });
-    };
-    open(0);
+    const code = newCode();
+    MP.role = 'host'; MP.code = code; MP.myId = newId();
+    MP.phase = 'lobby'; MP.round = 0; MP.pair = null;
+    MP.players = [{ id: MP.myId, name: getName(), host: true, total: 0, prog: null }];
+    openChannel(code, () => {
+      // Laisse la présence se synchroniser : si le code est déjà occupé, on en tire un autre.
+      later(() => {
+        if (MP.code !== code) return;
+        if (presenceList().some((p) => p.id !== MP.myId)) { leaveRoom(); createRoom(); return; }
+        startHosting();
+      }, 900);
+    });
+  }
+
+  function startHosting() {
+    MP.joined = true;
+    sess.set('mp:' + MP.code, { id: MP.myId, host: true });
+    rememberRoomInUrl();
+    every(() => { if (MP.role === 'host') { pushState(); purgeOffline(); } }, 8000);
+    pushState();
+    renderMultiCard();
+    showScreen('lobby');
   }
 
   async function joinRoom(raw) {
     const code = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
     if (code.length !== 4) { toast('Le code du salon fait 4 caractères.', true); return; }
-    try { await loadPeer(); } catch (e) { toast(e.message, true); return; }
+    try { await loadSupabase(); } catch (e) { toast(e.message, true); return; }
     leaveRoom();
+    const saved = sess.get('mp:' + code);
+    const savedHost = saved && saved.host && sess.get('mphost:' + code);
+    MP.code = code;
+    MP.myId = (saved && saved.id) || newId();
+    if (savedHost) {
+      // L'hôte a rechargé sa page : il reprend son salon là où il en était.
+      Object.assign(MP, { role: 'host', players: savedHost.players, settings: savedHost.settings, phase: savedHost.phase, round: savedHost.round, nRounds: savedHost.nRounds, pair: savedHost.pair });
+      MP.players.forEach((p) => { if (p.id !== MP.myId) p.offline = p.offline || Date.now(); });
+      mpStatus('Reprise du salon ' + code + '…');
+      openChannel(code, () => startHosting());
+      return;
+    }
+    MP.role = 'guest';
     mpStatus('Connexion au salon ' + code + '…');
-    MP.role = 'guest'; MP.code = code;
-    const peer = new window.Peer(peerOptions());
-    MP.peer = peer;
-    const timer = setTimeout(() => { if (MP.peer === peer && !MP.myId) mpError({ type: 'timeout' }); }, 15000);
-    peer.on('open', () => {
-      const conn = peer.connect(peerId(code), { reliable: true });
-      MP.hostConn = conn;
-      conn.on('open', () => conn.send({ t: 'hello', name: getName() }));
-      conn.on('data', (d) => { clearTimeout(timer); onMsg(d); });
-      conn.on('close', () => {
-        if (MP.peer !== peer) return;
-        toast('Le salon a été fermé par l\'hôte.', true);
-        leaveRoom();
-        if (!$('#lobby').hidden || (G && G.multi)) { G = null; R = null; clearInterval(tick); $('#modal').hidden = true; showScreen('home'); }
-      });
+    openChannel(code, () => {
+      sendHello();
+      const t0 = Date.now();
+      const iv = every(() => {
+        if (MP.joined || MP.code !== code) { clearInterval(iv); return; }
+        if (Date.now() - t0 > 9000) {
+          clearInterval(iv);
+          toast(presenceList().some((p) => p.host) ? 'L\'hôte ne répond pas. Réessaie.' : 'Salon introuvable : vérifie le code.', true);
+          leaveRoom(); mpStatus('Salon introuvable.');
+          return;
+        }
+        sendHello();
+      }, 2000);
     });
-    peer.on('error', (e) => { clearTimeout(timer); if (MP.peer === peer) mpError(e); });
   }
 
-  function mpError(e) {
-    const t = e && e.type;
-    const msg = t === 'peer-unavailable' ? 'Salon introuvable : vérifie le code.'
-      : t === 'timeout' ? 'Connexion impossible. Le réseau bloque peut-être les connexions directes (wifi d\'école ou d\'entreprise).'
-        : (t === 'network' || t === 'server-error' || t === 'socket-error' || t === 'socket-closed') ? 'Le service de connexion ne répond pas. Réessaie dans un instant.'
-          : t === 'browser-incompatible' ? 'Ce navigateur ne permet pas le multijoueur.'
-            : 'Erreur de connexion (' + (t || 'inconnue') + ').';
-    toast(msg, true);
-    const wasLobby = !$('#lobby').hidden;
-    leaveRoom();
-    if (wasLobby) showScreen('home');
-  }
+  function sendHello() { broadcastMsg({ t: 'hello', name: getName() }); }
 
   function leaveRoom() {
-    const peer = MP.peer;
-    MP.peer = null; MP.role = null; MP.myId = ''; MP.code = ''; MP.hostConn = null; MP.state = null;
-    MP.conns.clear(); MP.players = []; MP.phase = 'lobby';
-    if (peer) { try { peer.destroy(); } catch { /* rien */ } }
+    const ch = MP.channel; const code = MP.code; const wasHost = MP.role === 'host' && MP.joined;
+    if (wasHost && ch) broadcastMsg({ t: 'closed' });
+    MP.timers.forEach((id) => { clearTimeout(id); clearInterval(id); });
+    Object.assign(MP, { channel: null, role: null, code: '', myId: '', joined: false, players: [], phase: 'lobby', state: null, timers: [], lastRes: null, starting: false, hostLastSeen: 0, lostToast: false });
+    if (code) { sess.del('mp:' + code); sess.del('mphost:' + code); }
+    if (/salon=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
+    if (ch) {
+      // laisse partir le message "closed" avant de fermer
+      setTimeout(() => { try { ch.untrack(); sbClient.removeChannel(ch); } catch { /* déjà fermé */ } }, wasHost ? 300 : 0);
+    }
     renderMultiCard();
+  }
+
+  function rememberRoomInUrl() {
+    // Un rechargement de la page ramène dans le salon.
+    history.replaceState(null, '', location.pathname + location.search + '#salon=' + MP.code);
   }
 
   // --- côté hôte ---
   function snapshot() {
     return {
       t: 'state', code: MP.code, phase: MP.phase, round: MP.round, nRounds: MP.nRounds, settings: { ...MP.settings }, pair: MP.pair,
-      players: MP.players.map(({ id, name, host, total, prog }) => ({ id, name, host, total, prog })),
+      players: MP.players.map(({ id, name, host, total, prog, offline }) => ({ id, name, host, total, prog, offline: !!offline })),
     };
   }
-  function send(msg) {
-    for (const c of MP.conns.values()) { try { c.send(msg); } catch { /* joueur déconnecté */ } }
-    onMsg(msg);
+  function pushState() {
+    if (MP.role !== 'host') return;
+    const s = snapshot();
+    sess.set('mphost:' + MP.code, { players: MP.players, settings: MP.settings, phase: MP.phase, round: MP.round, nRounds: MP.nRounds, pair: MP.pair });
+    broadcastMsg(s);
   }
-  function pushState() { send(snapshot()); }
   function checkRoundEnd() {
-    if (MP.phase === 'playing' && MP.players.every((p) => p.prog && p.prog.done)) MP.phase = 'roundEnd';
+    if (MP.phase === 'playing' && MP.players.every((p) => p.offline || (p.prog && p.prog.done))) MP.phase = 'roundEnd';
+  }
+  function purgeOffline() {
+    const before = MP.players.length;
+    MP.players = MP.players.filter((p) => p.id === MP.myId || !p.offline || Date.now() - p.offline < OFFLINE_DROP_MS);
+    if (MP.players.length !== before) { checkRoundEnd(); pushState(); }
   }
 
-  function hostHandle(id, d, conn) {
-    if (MP.role !== 'host' || !d || typeof d !== 'object') return;
+  function hostHandle(id, d) {
+    if (MP.role !== 'host' || !id) return;
+    let p = MP.players.find((x) => x.id === id);
     if (d.t === 'hello') {
-      if (MP.players.length >= MAX_PLAYERS) { try { conn.send({ t: 'full' }); } catch { /* rien */ } setTimeout(() => conn.close(), 400); return; }
-      if (MP.players.some((p) => p.id === id)) return;
-      MP.conns.set(id, conn);
+      if (p) { // retour d'un joueur (rechargement, coupure)
+        p.offline = 0;
+        broadcastMsg({ t: 'welcome', to: id }); pushState();
+        return;
+      }
+      if (MP.players.length >= MAX_PLAYERS) { broadcastMsg({ t: 'full', to: id }); return; }
       const base = String(d.name || 'Joueur').trim().slice(0, 20) || 'Joueur';
-      const taken = new Set(MP.players.map((p) => p.name));
+      const taken = new Set(MP.players.map((x) => x.name));
       let name = base; let k = 2;
       while (taken.has(name)) name = base.slice(0, 17) + ' ' + k++;
       // Un joueur qui arrive en pleine manche attend la suivante.
       const late = MP.phase === 'playing' ? { done: true, won: false, score: 0, clicks: 0, elapsed: 0, late: true } : null;
-      MP.players.push({ id, name, host: false, total: 0, prog: late });
-      try { conn.send({ t: 'welcome', id }); } catch { /* rien */ }
+      MP.players.push({ id, name, host: false, total: 0, prog: late, offline: 0 });
+      broadcastMsg({ t: 'welcome', to: id });
       pushState();
       return;
     }
-    const p = MP.players.find((x) => x.id === id);
     if (!p) return;
     if (d.t === 'prog' && MP.phase === 'playing' && Number(d.round) === MP.round) {
       if (p.prog && p.prog.done) return; // manche déjà terminée pour lui
@@ -940,14 +1036,6 @@
       checkRoundEnd();
       pushState();
     }
-  }
-
-  function dropPlayer(id) {
-    if (MP.role !== 'host') return;
-    MP.conns.delete(id);
-    const before = MP.players.length;
-    MP.players = MP.players.filter((p) => p.id !== id);
-    if (MP.players.length !== before) { checkRoundEnd(); pushState(); }
   }
 
   async function hostStart(next) {
@@ -968,7 +1056,7 @@
     if (!next) { MP.nRounds = Number(MP.settings.rounds) || 3; MP.players.forEach((p) => { p.total = 0; }); }
     MP.round = round; MP.pair = pair; MP.phase = 'playing';
     MP.players.forEach((p) => { p.prog = null; });
-    send({ t: 'start', pair, round, nRounds: MP.nRounds });
+    broadcastMsg({ t: 'start', pair, round, nRounds: MP.nRounds });
     pushState();
   }
 
@@ -978,22 +1066,50 @@
     pushState();
   }
 
-  // --- côté joueur (et hôte, qui reçoit ses propres messages) ---
+  // --- côté joueur (l'hôte reçoit aussi ses propres messages) ---
   function onMsg(d) {
-    if (!d || typeof d !== 'object' || !MP.peer) return;
-    if (d.t === 'welcome') { MP.myId = String(d.id); renderMultiCard(); showScreen('lobby'); return; }
+    if (!MP.channel) return;
+    if (d.t === 'welcome') {
+      if (MP.joined) return;
+      MP.joined = true;
+      sess.set('mp:' + MP.code, { id: MP.myId, host: false });
+      rememberRoomInUrl();
+      MP.hostLastSeen = Date.now();
+      every(() => { // l'hôte a disparu ?
+        if (MP.role !== 'guest' || !MP.joined) return;
+        if (presenceList().some((p) => p.host)) MP.hostLastSeen = Date.now();
+        else if (Date.now() - MP.hostLastSeen > HOST_GONE_MS) closedByHost('L\'hôte a quitté le salon.');
+      }, 5000);
+      renderMultiCard(); showScreen('lobby');
+      return;
+    }
     if (d.t === 'full') { toast('Ce salon est complet (8 joueurs).', true); leaveRoom(); return; }
+    if (d.t === 'closed') { if (MP.role === 'guest') closedByHost('Le salon a été fermé par l\'hôte.'); return; }
+    if (!MP.joined) return;
     if (d.t === 'state') {
+      if (!Array.isArray(d.players)) return;
       MP.state = d;
       if (MP.role !== 'host') { MP.phase = d.phase; MP.round = d.round; MP.nRounds = d.nRounds; MP.settings = d.settings || MP.settings; }
       if (d.phase === 'final' && G && G.multi) {
         if (R && !R.done) recordMulti(finishRound(false));
         $('#modal').hidden = true; G = null; R = null; clearInterval(tick); showScreen('lobby');
       }
+      // Rejoint pendant une manche (rechargement) : on reprend la manche en cours.
+      if (d.phase === 'playing' && d.pair && !G && $('#modal').hidden) {
+        const me = d.players.find((p) => p.id === MP.myId);
+        if (me && !(me.prog && me.prog.done) && !$('#lobby').hidden) beginMultiRound({ pair: d.pair, round: d.round, nRounds: d.nRounds });
+      }
       renderLobby(); renderRace(); renderMultiRoundModal(); renderMultiCard();
       return;
     }
     if (d.t === 'start' && d.pair) beginMultiRound(d);
+  }
+
+  function closedByHost(msg) {
+    toast(msg, true);
+    const inGame = G && G.multi;
+    leaveRoom();
+    if (!$('#lobby').hidden || inGame) { G = null; R = null; clearInterval(tick); $('#modal').hidden = true; showScreen('home'); }
   }
 
   function beginMultiRound(d) {
@@ -1025,8 +1141,8 @@
   function mpProgress() {
     if (!G || !G.multi || !R || !inRoom()) return;
     const msg = { t: 'prog', round: G.mround, clicks: R.clicks, elapsed: Math.round(elapsed()), done: R.done, won: R.won, score: R.done ? roundScore(R) : 0 };
-    if (MP.role === 'host') hostHandle('host', msg);
-    else if (MP.hostConn) { try { MP.hostConn.send(msg); } catch { /* connexion perdue */ } }
+    if (MP.role === 'host') hostHandle(MP.myId, msg);
+    else broadcastMsg(msg);
   }
 
   function recordMulti(res) {
@@ -1049,6 +1165,7 @@
     return st.players.slice().sort((a, b) => b.total - a.total);
   }
   function statusOf(p) {
+    if (p.offline && !(p.prog && p.prog.done)) return { cls: 'lost', txt: 'déconnecté' };
     if (!p.prog) return { cls: '', txt: 'en course' };
     if (p.prog.late) return { cls: 'lost', txt: 'arrivé en cours' };
     if (!p.prog.done) return { cls: '', txt: p.prog.clicks + ' clic' + (p.prog.clicks > 1 ? 's' : '') };
@@ -1064,7 +1181,7 @@
     box.hidden = false;
     box.innerHTML = st.players.map((p) => {
       const s = statusOf(p);
-      const running = !p.prog || !p.prog.done;
+      const running = !p.offline && (!p.prog || !p.prog.done);
       return `<span class="race-chip ${s.cls}${p.id === MP.myId ? ' me' : ''}">${running ? '<i class="pulse"></i>' : ''}${esc(p.name)} · ${esc(s.txt)}</span>`;
     }).join('');
   }
@@ -1084,7 +1201,7 @@
       const sa = a.prog && a.prog.done ? a.prog.score : -1; const sb = b.prog && b.prog.done ? b.prog.score : -1;
       return sb - sa;
     });
-    const waiting = st.players.filter((p) => !p.prog || !p.prog.done).length;
+    const waiting = st.players.filter((p) => !p.offline && (!p.prog || !p.prog.done)).length;
     const last = st.round >= st.nRounds - 1;
     const isHost = MP.role === 'host';
     const rows = roundPlayers.map((p, i) => {
@@ -1123,7 +1240,7 @@
     $('#lb-players').innerHTML = list.map((p, i) => `<li class="${p.id === MP.myId ? 'me' : ''}${final && i === 0 ? ' gold' : ''}">
         <span class="pos">${showPts ? i + 1 : ''}</span>
         <span class="nm">${esc(p.name)}</span>
-        ${p.host ? '<span class="tag">hôte</span>' : ''}${p.id === MP.myId ? '<span class="tag">toi</span>' : ''}
+        ${p.host ? '<span class="tag">hôte</span>' : ''}${p.offline ? '<span class="tag">déconnecté</span>' : ''}${p.id === MP.myId ? '<span class="tag">toi</span>' : ''}
         ${showPts ? `<span class="pts">${fmtNum(p.total)}</span>` : ''}
       </li>`).join('');
     const diffTxt = DIFF_LABEL[st.settings.diff] || 'Facile';
@@ -1160,7 +1277,7 @@
       mpStatus('Tu es dans le salon ' + MP.code + (MP.role === 'host' ? ' (hôte).' : '.'));
     } else {
       btn.textContent = 'Créer un salon';
-      if (!MP.peer) mpStatus('Connexion directe entre navigateurs, sans compte. Jusqu\'à 8 joueurs.');
+      if (!MP.channel) mpStatus('Partie en direct jusqu\'à 8 joueurs, sans compte.');
     }
   }
 
@@ -1170,7 +1287,6 @@
     const m = location.hash.match(/salon=([A-Za-z0-9]{4})/);
     if (!m) return;
     const code = m[1].toUpperCase();
-    history.replaceState(null, '', location.pathname + location.search);
     if (inRoom() && MP.code === code) { showScreen('lobby'); return; }
     $('#mp-code').value = code;
     requireName(() => joinRoom(code));
