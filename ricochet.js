@@ -6,6 +6,8 @@
   const WIKI = 'https://fr.wikipedia.org';
   const API = WIKI + '/w/api.php';
   const MAX_ROUND = 5000;
+  const SUPABASE_URL = 'https://dyrmbcckbwqzycmqgwuf.supabase.co';
+  const SUPABASE_KEY = 'sb_publishable_MocVokSgC4FXklYDqzKXWA_1RdV79XT'; // clé publique, faite pour être dans le site
 
   // Articles connus servant aux tirages "faciles", aux cibles et au défi du jour.
   const POOL = [
@@ -174,7 +176,7 @@
   // ---------- Profil, cote et classements (local) ----------
   const tierOf = (rating) => TIERS.reduce((acc, t) => (rating >= t.min ? t : acc), TIERS[0]);
 
-  function getName() { return store.get('name', '') || ''; }
+  function getName() { return (ACC.me && ACC.me.pseudo) || store.get('name', '') || ''; }
   function profiles() { return store.get('profiles', {}); }
   function profile(name = getName()) {
     const all = profiles();
@@ -183,19 +185,27 @@
   function saveProfile(p) { const all = profiles(); all[p.name] = p; store.set('profiles', all); }
 
   function renderPlayerChip() {
-    const name = getName() || 'Choisir un pseudo';
+    if (loggedIn()) {
+      const m = ACC.me; const t = tierOf(m.rating);
+      $('#player-name').innerHTML = nameHtml(m.pseudo, m.equipped, false);
+      $('#player-rating').textContent = 'Niv. ' + levelOf(m.xp);
+      $('#player-tier-dot').style.background = t.color;
+      $('#player-chip').title = `${m.pseudo} · ${t.name} · cote ${m.rating} · ouvrir ton profil`;
+      return;
+    }
+    const name = getName() || 'Se connecter';
     const p = profile();
     const t = tierOf(p.rating);
     $('#player-name').textContent = name;
     $('#player-rating').textContent = getName() ? String(p.rating) : '–';
     $('#player-tier-dot').style.background = t.color;
-    $('#player-chip').title = getName() ? `${t.name} · ${p.rating} points de cote · cliquer pour changer de pseudo` : 'Choisir un pseudo';
+    $('#player-chip').title = getName() ? `${t.name} · ${p.rating} points de cote (sur cet appareil) · se connecter ou changer de pseudo` : 'Se connecter ou créer un compte';
   }
 
   function askName(then) {
     openModal(`
       <h2>Ton pseudo</h2>
-      <p class="sub">Il apparaît dans le classement et dans les défis que tu envoies.</p>
+      <p class="sub">Sans compte, ta progression reste sur cet appareil. <button type="button" class="linklike" id="name-acc">Créer un compte ou se connecter</button></p>
       <form id="name-form">
         <input class="name-input" id="name-input" maxlength="20" required value="${esc(getName())}" placeholder="Ex. ExploraWiki" autocomplete="nickname">
         <div class="modal-actions">
@@ -216,9 +226,561 @@
     });
     const c = $('#name-cancel');
     if (c) c.addEventListener('click', closeModal);
+    $('#name-acc').addEventListener('click', () => accountModal('signup', then));
   }
 
-  function requireName(fn) { if (getName()) fn(); else askName(fn); }
+  function requireName(fn) { if (loggedIn() || getName()) fn(); else accountModal('signup', fn); }
+
+  // ---------- Comptes (pseudo + mot de passe) et progression ----------
+  // Pas d'e-mail : le serveur de comptes en exige une, on fabrique donc une adresse fictive à partir du pseudo.
+  // Aucun message n'est jamais envoyé (la confirmation par e-mail est désactivée dans Supabase).
+  // Tous les gains (XP, Liens, cote, défis, badges, achats) sont calculés par le serveur.
+  const AUTH_URL = SUPABASE_URL + '/auth/v1';
+  const MAIL_DOMAIN = 'joueurs.ricochet.invalid';
+  const PSEUDO_RE = /^[A-Za-z0-9_-]{3,20}$/;
+  const ACC = { session: store.get('session', null), me: null, owned: new Set(), shop: null, quests: null, refreshing: null };
+  const loggedIn = () => !!(ACC.session && ACC.me);
+  const levelOf = (xp) => Math.max(1, Math.floor((1 + Math.sqrt(1 + (Number(xp) || 0) / 62.5)) / 2));
+  const xpFor = (l) => 250 * l * (l - 1);
+  const KINDS = ['trail', 'theme', 'frame', 'title', 'effect'];
+  const KIND_LABEL = { trail: 'Traces', theme: 'Lecture', frame: 'Cadres', title: 'Titres', effect: 'Victoire' };
+  const KIND_HINT = {
+    trail: 'Le style de ton chemin : à côté de l\'article, dans les bilans et dans les récaps des autres joueurs.',
+    theme: 'L\'habillage des articles pendant que tu joues.',
+    frame: 'Autour de ton pseudo, dans les classements et les salons.',
+    title: 'Affiché à côté de ton pseudo.',
+    effect: 'Joué à chaque cible atteinte.',
+  };
+  const DEFAULT_ITEM = { trail: 'trail-classique', theme: 'theme-clair', title: 'title-explorateur' };
+  const TITLE_NAMES = {
+    'title-explorateur': 'Explorateur', 'title-bibliothecaire': 'Bibliothécaire', 'title-speleologue': 'Spéléologue des liens',
+    'title-homonymies': 'Roi des homonymies', 'title-meteore': 'Météore', 'title-champion': 'Champion de salon', 'title-encyclopediste': 'Encyclopédiste',
+  };
+  const BADGES = [
+    ['premiere', 'Premier ricochet', 'Gagner une première manche'],
+    ['eclair', 'Éclair', 'Atteindre une cible en moins de 30 secondes'],
+    ['trois-clics', 'Trois clics', 'Atteindre une cible en 3 clics ou moins'],
+    ['cinq-mille', 'Sans faute', 'Marquer 5 000 points sur une manche'],
+    ['sans-retour', 'Sans retour', 'Gagner 10 manches sans utiliser Retour'],
+    ['fidele', 'Fidèle', 'Gagner 7 défis du jour'],
+    ['serie7', 'Série de 7', 'Gagner au moins une manche 7 jours de suite'],
+    ['podium', 'Premier du salon', 'Arriver premier en multijoueur'],
+    ['centurion', 'Centurion', 'Jouer 100 manches'],
+    ['niveau10', 'Niveau 10', 'Atteindre le niveau 10'],
+  ];
+  const badgeName = (k) => (BADGES.find((b) => b[0] === k) || [k, k])[1];
+  const ICON = {
+    link: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>',
+    flame: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c.6 3.6 5.5 6 5.5 11.2A5.5 5.5 0 0 1 6.5 13.5c0-2.6 1.4-4 2.3-5.6.9 1.3 1.4 2.6 1.4 4 1.6-1.6 2.3-5 1.8-9.9z" fill="currentColor"/></svg>',
+    lock: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11V8a5 5 0 0 1 10 0v3M5.5 11h13v10h-13z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/></svg>',
+  };
+  const coinsHtml = (n) => `<span class="coins">${ICON.link}${fmtNum(n)}</span>`;
+
+  function serverMessage(j, status) {
+    const m = String((j && (j.msg || j.message || j.error_description || j.error)) || '');
+    const code = String((j && (j.error_code || j.code)) || '');
+    if (/invalid.?login|invalid_credentials|invalid_grant/i.test(m + ' ' + code)) return 'Pseudo ou mot de passe incorrect.';
+    if (/already|exists|database error saving/i.test(m) || code === 'user_already_exists') return 'Ce pseudo est déjà pris.';
+    if (/password/i.test(m) && /(least|short|weak|characters)/i.test(m)) return 'Mot de passe trop court : 6 caractères minimum.';
+    if (status === 429 || /rate.?limit/i.test(m + code)) return 'Trop de tentatives : réessaie dans quelques minutes.';
+    if (/not.?confirmed/i.test(m + code)) return 'Le serveur demande encore une confirmation par e-mail : il faut la désactiver dans Supabase.';
+    if (/signups? not allowed|signup_disabled/i.test(m + code)) return 'Les inscriptions sont fermées sur le serveur.';
+    if (/PGRST20[25]|42P01|42883|does not exist|could not find/i.test(code + ' ' + m)) return 'Les comptes ne sont pas encore installés sur le serveur.';
+    if (/JWT|jwt/.test(m)) return 'Ta session a expiré : reconnecte-toi.';
+    return m || 'Erreur du serveur (' + status + ').';
+  }
+
+  async function authReq(path, body) {
+    let r;
+    try {
+      r = await fetch(AUTH_URL + path, { method: 'POST', headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    } catch { throw new Error('Serveur injoignable : vérifie ta connexion.'); }
+    const j = await r.json().catch(() => null);
+    if (!r.ok) { const e = new Error(serverMessage(j, r.status)); e.status = r.status; throw e; }
+    return j;
+  }
+
+  function saveSession(j) {
+    ACC.session = { access: j.access_token, refresh: j.refresh_token, exp: Date.now() + ((Number(j.expires_in) || 3600) - 120) * 1000, uid: j.user && j.user.id };
+    store.set('session', ACC.session);
+  }
+
+  async function accessToken() {
+    if (!ACC.session) return null;
+    if (Date.now() < ACC.session.exp) return ACC.session.access;
+    // Un autre onglet a peut-être déjà renouvelé la session.
+    const fresh = store.get('session', null);
+    if (fresh && fresh.uid === ACC.session.uid && Date.now() < fresh.exp) { ACC.session = fresh; return fresh.access; }
+    if (!ACC.refreshing) {
+      ACC.refreshing = authReq('/token?grant_type=refresh_token', { refresh_token: ACC.session.refresh })
+        .then((j) => { saveSession(j); return ACC.session.access; })
+        .catch((e) => { if (e.status >= 400 && e.status < 500) dropSession('Ta session a expiré : reconnecte-toi.'); throw e; })
+        .finally(() => { ACC.refreshing = null; });
+    }
+    return ACC.refreshing;
+  }
+
+  async function db(path, { method = 'GET', body, auth = true } = {}) {
+    const headers = { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' };
+    if (auth && ACC.session) { const t = await accessToken(); if (t) headers.Authorization = 'Bearer ' + t; }
+    const ctl = new AbortController();
+    const to = setTimeout(() => ctl.abort(), 12000);
+    let r;
+    try {
+      r = await fetch(SUPABASE_URL + '/rest/v1/' + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal });
+    } catch { throw new Error('Serveur injoignable : vérifie ta connexion.'); } finally { clearTimeout(to); }
+    const txt = await r.text();
+    let j = null;
+    try { j = txt ? JSON.parse(txt) : null; } catch { /* réponse vide */ }
+    if (!r.ok) { const e = new Error(serverMessage(j, r.status)); e.status = r.status; throw e; }
+    return j;
+  }
+  const rpc = (fn, args = {}, auth = true) => db('rpc/' + fn, { method: 'POST', body: args, auth });
+
+  const mailOf = (pseudo) => pseudo.trim().toLowerCase() + '@' + MAIL_DOMAIN;
+
+  async function signUp(pseudo, pass) {
+    pseudo = pseudo.trim();
+    if (!PSEUDO_RE.test(pseudo)) throw new Error('Pseudo : 3 à 20 caractères, lettres sans accent, chiffres, - ou _.');
+    if (pass.length < 6) throw new Error('Mot de passe trop court : 6 caractères minimum.');
+    const free = await rpc('pseudo_available', { p: pseudo }, false);
+    if (!free) throw new Error('Ce pseudo est déjà pris.');
+    const j = await authReq('/signup', { email: mailOf(pseudo), password: pass, data: { pseudo } });
+    if (!j || !j.access_token) throw new Error('Le serveur demande une confirmation par e-mail : il faut la désactiver dans Supabase.');
+    saveSession(j);
+    await loadMe();
+  }
+
+  async function logIn(pseudo, pass) {
+    pseudo = pseudo.trim();
+    if (!pseudo || !pass) throw new Error('Entre ton pseudo et ton mot de passe.');
+    const j = await authReq('/token?grant_type=password', { email: mailOf(pseudo), password: pass });
+    saveSession(j);
+    await loadMe();
+  }
+
+  function logOut() {
+    const t = ACC.session && ACC.session.access;
+    if (t) fetch(AUTH_URL + '/logout', { method: 'POST', headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + t } }).catch(() => {});
+    dropSession();
+  }
+
+  function dropSession(msg) {
+    const was = !!ACC.session;
+    ACC.session = null; ACC.me = null; ACC.owned = new Set(); ACC.quests = null;
+    store.set('session', null);
+    applyCosmetics(); renderPlayerChip(); renderMeStrip();
+    if (msg && was) toast(msg, true);
+    if (!$('#profile').hidden) renderProfile();
+  }
+
+  async function loadMe() {
+    const uid = ACC.session && ACC.session.uid;
+    if (!uid) return null;
+    const [rows, owned] = await Promise.all([
+      db('profiles?id=eq.' + encodeURIComponent(uid) + '&select=*'),
+      db('owned_items?select=item_id'),
+    ]);
+    if (!rows || !rows.length) { dropSession('Compte introuvable.'); return null; }
+    ACC.me = rows[0];
+    ACC.owned = new Set((owned || []).map((x) => x.item_id));
+    applyCosmetics(); renderPlayerChip(); renderMeStrip();
+    return ACC.me;
+  }
+  async function loadShop() {
+    if (!ACC.shop) ACC.shop = await db('shop_items?select=*&order=sort.asc', { auth: false });
+    return ACC.shop;
+  }
+  async function loadQuests() {
+    if (!loggedIn()) return null;
+    ACC.quests = await rpc('my_quests');
+    return ACC.quests;
+  }
+
+  // ---------- Cosmétiques ----------
+  const eqId = (k) => (ACC.me && ACC.me.equipped && ACC.me.equipped[k]) || '';
+  const cosKey = (id) => (id ? String(id).replace(/^[a-z]+-/, '') : '');
+  const myTrail = () => cosKey(eqId('trail'));
+  function myCos() { return loggedIn() ? { trail: eqId('trail'), frame: eqId('frame'), title: eqId('title') } : null; }
+  function cleanCos(c) {
+    if (!c || typeof c !== 'object') return null;
+    const out = {};
+    for (const k of ['trail', 'frame', 'title']) if (typeof c[k] === 'string' && new RegExp('^' + k + '-[a-z0-9-]{1,24}$').test(c[k])) out[k] = c[k];
+    return out;
+  }
+  function nameHtml(name, cos, withTitle = true) {
+    const fr = cos && cosKey(cos.frame);
+    const ti = withTitle && cos && TITLE_NAMES[cos.title];
+    return `<span class="pz${fr ? ' fr-' + esc(fr) : ''}">${esc(name)}</span>${ti ? ` <span class="ptitle">${esc(ti)}</span>` : ''}`;
+  }
+  function applyCosmetics() {
+    const th = cosKey(eqId('theme'));
+    const art = $('#article');
+    if (th && th !== 'clair') art.dataset.paper = th; else delete art.dataset.paper;
+    const tr = myTrail();
+    if (tr && tr !== 'classique') $('#trail').dataset.trail = tr; else delete $('#trail').dataset.trail;
+  }
+
+  // Effets de victoire
+  const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function playEffect(id) {
+    const k = cosKey(id);
+    if (!k || reduceMotion()) return;
+    const layer = document.createElement('div');
+    layer.className = 'fx';
+    layer.setAttribute('aria-hidden', 'true');
+    const W = window.innerWidth, H = window.innerHeight;
+    const rnd = (a, b) => a + Math.random() * (b - a);
+    if (k === 'confettis' || k === 'etoiles') {
+      const colors = k === 'etoiles' ? ['#f5b700', '#ffd84d', '#fff3b0', '#8ea2ff'] : ['#1d3fd8', '#ff5a3c', '#f5b700', '#14a06a', '#8ea2ff'];
+      const n = k === 'etoiles' ? 36 : 90;
+      for (let i = 0; i < n; i++) {
+        const el = document.createElement('i');
+        if (k === 'etoiles') { el.className = 'star'; el.textContent = '★'; el.style.setProperty('--s', rnd(14, 30) + 'px'); }
+        el.style.setProperty('--x', rnd(0, 100) + 'vw');
+        el.style.setProperty('--dx', rnd(-15, 15) + 'vw');
+        el.style.setProperty('--r', rnd(-720, 720) + 'deg');
+        el.style.setProperty('--d', rnd(1.6, 3) + 's');
+        el.style.setProperty('--w', rnd(0, 0.6) + 's');
+        el.style.setProperty('--c', colors[i % colors.length]);
+        layer.appendChild(el);
+      }
+    } else if (k === 'ricochet') {
+      const ball = document.createElement('b');
+      ball.className = 'ball';
+      layer.appendChild(ball);
+      const ground = H * 0.62; const n = 5; const dur = 2200;
+      const frames = [{ transform: `translate(${-40}px, ${ground - 140}px)`, easing: 'ease-in', offset: 0 }];
+      for (let i = 0; i < n; i++) {
+        const x = (W / (n - 0.5)) * (i + 0.5);
+        const off = (i + 1) / (n + 0.5);
+        frames.push({ transform: `translate(${x}px, ${ground}px)`, easing: 'ease-out', offset: off });
+        const top = ground - (150 - i * 22);
+        frames.push({ transform: `translate(${x + W / (n - 0.5) / 2}px, ${top}px)`, easing: 'ease-in', offset: Math.min(0.99, off + 0.5 / (n + 0.5)) });
+        const ring = document.createElement('span');
+        ring.className = 'ring';
+        ring.style.left = x + 11 + 'px'; ring.style.top = ground + 11 + 'px';
+        ring.style.setProperty('--w', (off * dur) / 1000 + 's');
+        layer.appendChild(ring);
+      }
+      frames.push({ transform: `translate(${W + 40}px, ${ground - 40}px)`, offset: 1 });
+      try { ball.animate(frames, { duration: dur, fill: 'forwards' }); } catch { /* animation indisponible */ }
+    } else return;
+    document.body.appendChild(layer);
+    setTimeout(() => layer.remove(), 3800);
+  }
+
+  // ---------- Enregistrement des manches et gains ----------
+  function submitRound(res, mode, extra = {}) {
+    if (!loggedIn()) return null;
+    const path = (res.path || []).slice(0, 300).map((t) => String(t).slice(0, 200));
+    if (!path.length) path.push(res.start);
+    path[0] = res.start;
+    if (res.won) { if (path.length < 2) path.push(res.target); path[path.length - 1] = res.target; }
+    const body = {
+      mode, start: res.start, target: res.target, path,
+      clicks: Math.max(res.clicks || 0, path.length - 1), elapsed: Math.round(res.elapsed || 0),
+      cheats: res.cheats || 0, won: !!res.won, ...extra,
+    };
+    const before = { rating: ACC.me.rating, xp: ACC.me.xp, coins: ACC.me.coins };
+    return rpc('submit_round', { p: body })
+      .then(async (g) => {
+        g.before = before;
+        try { await loadMe(); } catch { /* on garde l'ancien profil */ }
+        if (!$('#profile').hidden) renderProfile();
+        celebrate(g);
+        return g;
+      })
+      .catch((e) => { toast('Manche non enregistrée : ' + e.message, true); return null; });
+  }
+
+  function levelBar(xp) {
+    const l = levelOf(xp); const a = xpFor(l); const b = xpFor(l + 1);
+    const pct = Math.max(0, Math.min(100, ((xp - a) / (b - a)) * 100));
+    return `<div class="lvl"><b>Niv. ${l}</b><div class="xpbar"><i style="width:${pct.toFixed(1)}%"></i></div><small>${fmtNum(xp - a)} / ${fmtNum(b - a)} XP</small></div>`;
+  }
+
+  function gainsHtml(g) {
+    if (!g) return '<span class="muted">Manche non enregistrée.</span>';
+    const parts = [`<span class="gain xp">+${fmtNum(g.xp)} XP</span>`];
+    if (g.coins) parts.push(`<span class="gain coins">+${coinsHtml(g.coins)} Liens</span>`);
+    if (g.custom) parts.push('<span class="gain">Parcours choisi : ni Liens ni cote</span>');
+    else if (g.rating_delta) parts.push(`<span class="gain ${g.rating_delta > 0 ? 'up' : 'down'}">Cote ${fmtNum(g.rating)} (${g.rating_delta > 0 ? '+' : ''}${g.rating_delta})</span>`);
+    if (g.streak_bonus) parts.push(`<span class="gain streak">${ICON.flame}série : +${g.streak_bonus} Liens</span>`);
+    return parts.join('') + (ACC.me ? levelBar(ACC.me.xp) : '');
+  }
+
+  // Résumé de plusieurs manches (fin de partie)
+  function totalGainsHtml(list) {
+    const ok = list.filter(Boolean);
+    if (!ok.length) return '<span class="muted">Partie non enregistrée.</span>';
+    const sum = (k) => ok.reduce((a, g) => a + (Number(g[k]) || 0), 0);
+    const delta = sum('rating_delta'); const last = ok[ok.length - 1];
+    const parts = [`<span class="gain xp">+${fmtNum(sum('xp'))} XP</span>`];
+    if (sum('coins')) parts.push(`<span class="gain coins">+${coinsHtml(sum('coins'))} Liens</span>`);
+    if (!last.custom) parts.push(`<span class="gain ${delta >= 0 ? 'up' : 'down'}">Cote ${fmtNum(ok[0].before.rating)} → ${fmtNum(last.rating)} (${delta >= 0 ? '+' : ''}${delta})</span>`);
+    return parts.join('') + (ACC.me ? levelBar(ACC.me.xp) : '');
+  }
+
+  function fillGains(sel, promise) {
+    if (!promise) return;
+    promise.then((g) => { const el = document.querySelector(sel); if (el) el.innerHTML = gainsHtml(g); });
+  }
+
+  // Cartes de récompense (montée de niveau, défis terminés, badges)
+  function rewardCard(title, text, gold) {
+    const box = $('#rewards');
+    const el = document.createElement('div');
+    el.className = 'reward' + (gold ? ' gold' : '');
+    el.innerHTML = `<b>${esc(title)}</b><span>${esc(text)}</span>`;
+    box.appendChild(el);
+    setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 400); }, 5200);
+  }
+  function celebrate(g) {
+    if (!g) return;
+    if (g.level_up) rewardCard(`Niveau ${g.level} !`, 'Nouveaux objets à débloquer dans la boutique.', true);
+    for (const q of g.quests || []) rewardCard('Défi réussi', `${q.label} · +${q.coins} Liens, +${q.xp} XP`);
+    for (const b of g.badges || []) rewardCard('Nouveau badge', badgeName(b), true);
+  }
+
+  // ---------- Fenêtre de connexion ----------
+  function accountModal(tab = 'signup', then = null) {
+    const last = store.get('lastPseudo', '');
+    const signup = tab === 'signup';
+    openModal(`
+      <h2>Ton compte</h2>
+      <p class="sub">Un pseudo et un mot de passe, sans e-mail. Ta progression, tes Liens et tes cosmétiques te suivent sur ordinateur, téléphone et tablette.</p>
+      <div class="seg acc-tabs" id="acc-tabs">
+        <button type="button" data-v="signup" aria-pressed="${signup}">Créer un compte</button>
+        <button type="button" data-v="login" aria-pressed="${!signup}">Se connecter</button>
+      </div>
+      <form id="acc-form" novalidate>
+        <label class="field-label" for="acc-pseudo">Pseudo</label>
+        <input class="name-input" id="acc-pseudo" maxlength="20" autocomplete="username" autocapitalize="off" spellcheck="false" value="${esc(signup ? (getName() && PSEUDO_RE.test(getName()) ? getName() : '') : last)}" placeholder="Ex. ExploraWiki">
+        ${signup ? '<p class="hint acc-hint">3 à 20 caractères : lettres sans accent, chiffres, - et _.</p>' : ''}
+        <label class="field-label" for="acc-pass">Mot de passe</label>
+        <input class="name-input" id="acc-pass" type="password" minlength="6" autocomplete="${signup ? 'new-password' : 'current-password'}">
+        ${signup ? `<label class="field-label" for="acc-pass2">Confirme le mot de passe</label>
+        <input class="name-input" id="acc-pass2" type="password" minlength="6" autocomplete="new-password">
+        <p class="hint acc-warn">Pas d'e-mail, donc pas de récupération possible : garde bien ton mot de passe.</p>` : ''}
+        <p class="form-error" id="acc-err" role="alert"></p>
+        <div class="modal-actions"><button class="btn btn-primary" id="acc-go" type="submit">${signup ? 'Créer mon compte' : 'Se connecter'}</button></div>
+      </form>
+      <p class="hint acc-guest">Ou <button type="button" class="linklike" id="acc-guest">jouer sans compte</button> : ta progression reste alors sur cet appareil.</p>`);
+    $('#acc-tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b && b.dataset.v !== tab) accountModal(b.dataset.v, then); });
+    const first = $('#acc-pseudo').value ? $('#acc-pass') : $('#acc-pseudo');
+    setTimeout(() => first.focus(), 30);
+    $('#acc-guest').addEventListener('click', () => askName(then));
+    $('#acc-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const err = $('#acc-err'); const go = $('#acc-go');
+      const pseudo = $('#acc-pseudo').value; const pass = $('#acc-pass').value;
+      err.textContent = '';
+      if (signup && pass !== $('#acc-pass2').value) { err.textContent = 'Les deux mots de passe ne sont pas identiques.'; return; }
+      go.disabled = true; go.textContent = signup ? 'Création…' : 'Connexion…';
+      try {
+        if (signup) await signUp(pseudo, pass); else await logIn(pseudo, pass);
+        store.set('lastPseudo', ACC.me.pseudo);
+        closeModal();
+        toast(signup ? `Bienvenue ${ACC.me.pseudo} !` : `Content de te revoir, ${ACC.me.pseudo}.`);
+        afterLogin();
+        if (then) then();
+      } catch (ex) {
+        err.textContent = ex.message || 'Erreur inconnue.';
+        go.disabled = false; go.textContent = signup ? 'Créer mon compte' : 'Se connecter';
+      }
+    });
+  }
+
+  function afterLogin() {
+    loadQuests().then(renderMeStrip).catch(() => {});
+    if (MP.channel && MP.joined) sendHello(); // mettre à jour pseudo et cosmétiques dans le salon
+    if (!$('#board').hidden) renderBoard();
+    if (!$('#profile').hidden) renderProfile();
+  }
+
+  // ---------- Bandeau de progression (accueil) ----------
+  function renderMeStrip() {
+    const box = $('#me-strip');
+    if (!box) return;
+    if (!loggedIn()) {
+      box.className = 'me-strip guest';
+      box.innerHTML = `<div class="ms-text"><b>Gagne des choses en jouant.</b> Avec un compte (pseudo + mot de passe, sans e-mail) : XP et niveaux, Liens à dépenser en cosmétiques, défis du jour et de la semaine, badges, classement mondial. Et ta progression te suit sur tous tes appareils.</div>
+        <div class="ms-actions"><button class="btn btn-primary" type="button" data-acc="signup">Créer un compte</button><button class="btn btn-light" type="button" data-acc="login">Se connecter</button></div>`;
+      return;
+    }
+    const m = ACC.me;
+    const daily = (ACC.quests || []).filter((q) => q.period === 'day');
+    const done = daily.filter((q) => q.claimed).length;
+    box.className = 'me-strip';
+    box.innerHTML = `<div class="ms-who">${nameHtml(m.pseudo, m.equipped)}</div>
+      ${levelBar(m.xp)}
+      <span class="pill">${coinsHtml(m.coins)} Liens</span>
+      <span class="pill${m.streak ? ' hot' : ''}" title="Jours d'affilée avec au moins une manche gagnée">${ICON.flame}${m.streak} j</span>
+      ${daily.length ? `<span class="pill">Défis du jour ${done}/${daily.length}</span>` : ''}
+      <button class="btn btn-light" type="button" data-goto="profile">Profil et boutique</button>`;
+  }
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest('[data-acc]');
+    if (a) { accountModal(a.dataset.acc); return; }
+    const g = e.target.closest('[data-goto]');
+    if (g) leaveGameGuard(() => showScreen(g.dataset.goto));
+  });
+
+  // ---------- Écran Profil : défis, badges, boutique ----------
+  let shopTab = 'trail';
+  function itemState(it) {
+    const m = ACC.me;
+    const lvl = levelOf(m.xp);
+    const unlocked = lvl >= it.min_level && (!it.badge || (m.badges || []).includes(it.badge));
+    const owned = it.price > 0 ? ACC.owned.has(it.id) : unlocked;
+    const equipped = eqId(it.kind) ? eqId(it.kind) === it.id : DEFAULT_ITEM[it.kind] === it.id;
+    return { unlocked, owned, equipped };
+  }
+  function itemPreview(it) {
+    const k = cosKey(it.id);
+    if (it.kind === 'trail') return `<div class="route-line mini" data-trail="${esc(k)}"><span class="stop first">Chat</span><span class="arrow">→</span><span class="stop">Lune</span><span class="arrow">→</span><span class="stop last">Jazz</span></div>`;
+    if (it.kind === 'theme') return `<div class="paper mini"${k !== 'clair' ? ` data-paper="${esc(k)}"` : ''}><b>Astéroïde</b><span>Un <a>astéroïde</a> est une <a>planète mineure</a> du <a>Système solaire</a>…</span></div>`;
+    if (it.kind === 'frame') return `<div class="prev-name">${nameHtml(ACC.me.pseudo, { frame: it.id }, false)}</div>`;
+    if (it.kind === 'title') return `<div class="prev-name">${nameHtml(ACC.me.pseudo, { title: it.id })}</div>`;
+    return `<button type="button" class="chip-btn" data-fx="${esc(it.id)}">Voir l'effet</button>`;
+  }
+  function itemCard(it) {
+    const s = itemState(it);
+    let action;
+    if (s.equipped) action = (it.kind === 'frame' || it.kind === 'title' || it.kind === 'effect') && eqId(it.kind) ? `<button class="btn btn-light" type="button" data-unequip="${esc(it.kind)}">Retirer</button>` : '<span class="owned-tag">Équipé</span>';
+    else if (s.owned) action = `<button class="btn btn-primary" type="button" data-equip="${esc(it.id)}" data-kind="${esc(it.kind)}">Équiper</button>`;
+    else if (!s.unlocked) action = `<span class="lock">${ICON.lock}${it.badge ? `Badge « ${esc(badgeName(it.badge))} »` : `Niveau ${it.min_level}`}</span>`;
+    else action = `<button class="btn btn-accent" type="button" data-buy="${esc(it.id)}" ${ACC.me.coins < it.price ? 'disabled' : ''}>${coinsHtml(it.price)}</button>`;
+    const meta = it.price > 0 ? (s.owned ? 'Acheté' : `${fmtNum(it.price)} Liens${it.min_level > 1 ? ` · dès le niveau ${it.min_level}` : ''}`) : it.badge ? `Offert avec le badge « ${badgeName(it.badge)} »` : it.min_level > 1 ? `Offert au niveau ${it.min_level}` : 'Gratuit';
+    return `<div class="item${s.equipped ? ' equipped' : ''}${!s.unlocked && !s.owned ? ' locked' : ''}">
+      <div class="item-prev">${itemPreview(it)}</div>
+      <div class="item-name"><b>${esc(it.name)}</b><small>${esc(meta)}</small></div>
+      <div class="item-act">${action}</div>
+    </div>`;
+  }
+  function questHtml(q) {
+    const pct = Math.round((Math.min(q.progress, q.goal) / q.goal) * 100);
+    const prog = q.goal >= 1000 ? `${fmtNum(q.progress)} / ${fmtNum(q.goal)}` : `${q.progress}/${q.goal}`;
+    return `<li class="quest${q.claimed ? ' done' : ''}">
+      <div class="q-top"><span>${esc(q.label)}</span><small>${q.claimed ? 'Réussi' : `+${q.reward_coins} Liens · +${q.reward_xp} XP`}</small></div>
+      <div class="xpbar"><i style="width:${q.claimed ? 100 : pct}%"></i></div><small class="muted">${q.claimed ? '' : prog}</small>
+    </li>`;
+  }
+
+  let profileToken = 0;
+  async function renderProfile() {
+    const box = $('#pf');
+    if (!loggedIn()) {
+      box.innerHTML = `<div class="pf-guest">
+        <h1>Ton profil</h1>
+        <p>Crée un compte pour gagner de l'XP et des Liens à chaque partie, relever des défis chaque jour et chaque semaine, collectionner des badges et débloquer des cosmétiques : traces de chemin, habillages des articles, cadres de pseudo, titres et effets de victoire.</p>
+        <p class="hint">Juste un pseudo et un mot de passe, sans e-mail. Ta progression te suit sur tous tes appareils.</p>
+        <div class="modal-actions"><button class="btn btn-primary" type="button" data-acc="signup">Créer un compte</button><button class="btn btn-light" type="button" data-acc="login">Se connecter</button></div>
+      </div>`;
+      return;
+    }
+    const my = ++profileToken;
+    const m = ACC.me;
+    const t = tierOf(m.rating);
+    box.innerHTML = `
+      <div class="pf-head">
+        <div class="pf-id">
+          <h1>${nameHtml(m.pseudo, m.equipped)}</h1>
+          <p class="muted"><span class="tier-badge"><i style="background:${t.color}"></i>${t.name}</span> · cote ${fmtNum(m.rating)} (record ${fmtNum(m.peak)}) · membre depuis le ${new Date(m.created_at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
+          ${levelBar(m.xp)}
+        </div>
+        <div class="pf-stats">
+          <div class="fact"><b>${coinsHtml(m.coins)}</b><span>Liens</span></div>
+          <div class="fact"><b>${ICON.flame}${m.streak} j</b><span>série (record ${m.best_streak})</span></div>
+          <div class="fact"><b>${fmtNum(m.wins)}</b><span>cibles sur ${fmtNum(m.rounds)} manches</span></div>
+          <div class="fact"><b>${fmtNum(m.best)}</b><span>meilleure manche</span></div>
+        </div>
+      </div>
+      <div class="pf-grid">
+        <div class="lobby-panel"><h2>Défis</h2><div id="pf-quests"><p class="hint">Chargement…</p></div></div>
+        <div class="lobby-panel"><h2>Badges <small class="muted">${(m.badges || []).length}/${BADGES.length}</small></h2>
+          <ul class="badges">${BADGES.map(([k, n, d]) => `<li class="${(m.badges || []).includes(k) ? 'got' : ''}" title="${esc(d)}"><i class="bd bd-${k}"></i><b>${esc(n)}</b><small>${esc(d)}</small></li>`).join('')}</ul>
+        </div>
+      </div>
+      <div class="lobby-panel shop-panel">
+        <div class="shop-head"><h2>Boutique</h2><span class="pill">${coinsHtml(m.coins)} Liens</span></div>
+        <div class="seg" id="seg-shop">${KINDS.map((k) => `<button type="button" data-v="${k}" aria-pressed="${k === shopTab}">${KIND_LABEL[k]}</button>`).join('')}</div>
+        <p class="hint">${esc(KIND_HINT[shopTab])} Les Liens se gagnent en jouant : manches gagnées, défis, séries de jours et montées de niveau.</p>
+        <div class="shop" id="pf-shop"><p class="hint">Chargement…</p></div>
+      </div>
+      <div class="pf-account">
+        <button class="btn btn-light" type="button" id="pf-logout">Se déconnecter</button>
+        <button class="btn btn-ghost danger" type="button" id="pf-delete">Supprimer mon compte</button>
+      </div>`;
+    $('#seg-shop').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { shopTab = b.dataset.v; renderProfile(); } });
+    $('#pf-logout').addEventListener('click', () => { logOut(); toast('Déconnecté.'); renderProfile(); });
+    $('#pf-delete').addEventListener('click', confirmDelete);
+
+    loadQuests().then((qs) => {
+      if (my !== profileToken || !$('#pf-quests')) return;
+      const day = qs.filter((q) => q.period === 'day'); const week = qs.filter((q) => q.period === 'week');
+      $('#pf-quests').innerHTML = `<h3>Aujourd'hui <small class="muted">nouveaux défis à minuit</small></h3><ul class="quests">${day.map(questHtml).join('')}</ul>
+        <h3>Cette semaine <small class="muted">nouveaux défis lundi</small></h3><ul class="quests">${week.map(questHtml).join('')}</ul>
+        <p class="hint">Les défis se valident tout seuls à la fin d'une manche. Les parcours choisis à la main ne comptent pas.</p>`;
+      renderMeStrip();
+    }).catch((e) => { if ($('#pf-quests')) $('#pf-quests').innerHTML = `<p class="hint">${esc(e.message)}</p>`; });
+
+    loadShop().then((items) => {
+      if (my !== profileToken || !$('#pf-shop')) return;
+      $('#pf-shop').innerHTML = items.filter((it) => it.kind === shopTab).map(itemCard).join('') || '<p class="hint">Rien ici pour l\'instant.</p>';
+    }).catch((e) => { if ($('#pf-shop')) $('#pf-shop').innerHTML = `<p class="hint">${esc(e.message)}</p>`; });
+  }
+
+  $('#pf').addEventListener('click', async (e) => {
+    const fx = e.target.closest('[data-fx]');
+    if (fx) { playEffect(fx.dataset.fx); return; }
+    const buy = e.target.closest('[data-buy]');
+    const equip = e.target.closest('[data-equip]');
+    const un = e.target.closest('[data-unequip]');
+    if (!buy && !equip && !un) return;
+    const btn = buy || equip || un;
+    btn.disabled = true;
+    try {
+      if (buy) {
+        const it = (ACC.shop || []).find((x) => x.id === buy.dataset.buy);
+        await rpc('buy_item', { item: buy.dataset.buy });
+        ACC.owned.add(buy.dataset.buy);
+        ACC.me.equipped = await rpc('equip_item', { k: it.kind, item: it.id });
+        toast(`${it.name} : acheté et équipé !`);
+        if (it.kind === 'effect') playEffect(it.id);
+      } else if (equip) {
+        ACC.me.equipped = await rpc('equip_item', { k: equip.dataset.kind, item: equip.dataset.equip });
+      } else {
+        ACC.me.equipped = await rpc('equip_item', { k: un.dataset.unequip, item: '' });
+      }
+      await loadMe();
+      if (MP.channel && MP.joined) sendHello();
+    } catch (ex) { toast(ex.message, true); }
+    renderProfile();
+  });
+
+  function confirmDelete() {
+    const pseudo = ACC.me.pseudo;
+    openModal(`<h2>Supprimer ton compte ?</h2>
+      <p class="sub">Ta progression, tes Liens, tes objets et tes parties enregistrées seront effacés définitivement. Pour confirmer, écris ton pseudo : <b>${esc(pseudo)}</b></p>
+      <input class="name-input" id="del-input" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <div class="modal-actions"><button class="btn btn-accent" id="del-yes" type="button" disabled>Supprimer définitivement</button><button class="btn btn-light" id="del-no" type="button">Annuler</button></div>`);
+    const inp = $('#del-input');
+    inp.addEventListener('input', () => { $('#del-yes').disabled = inp.value.trim().toLowerCase() !== pseudo.toLowerCase(); });
+    $('#del-no').addEventListener('click', closeModal);
+    $('#del-yes').addEventListener('click', async () => {
+      $('#del-yes').disabled = true;
+      try {
+        await rpc('delete_my_account');
+        dropSession();
+        store.set('lastPseudo', '');
+        closeModal();
+        toast('Compte supprimé.');
+        showScreen('home');
+      } catch (ex) { toast(ex.message, true); $('#del-yes').disabled = false; }
+    });
+  }
 
   // ---------- Partie ----------
   let G = null; // partie en cours
@@ -474,14 +1036,17 @@
     };
     G.results.push(res);
     mpProgress();
+    if (won && loggedIn()) playEffect(eqId('effect'));
+    if (!G.multi) res.submit = submitRound(res, G.mode);
     return res;
   }
 
   function winRound() { showRoundResult(finishRound(true)); }
   function loseRound() { showRoundResult(finishRound(false)); }
 
-  function routeHtml(path, won) {
-    return `<div class="route-line">${path.map((t, i) => `${i ? '<span class="arrow">→</span>' : ''}<span class="stop${i === 0 ? ' first' : ''}${won && i === path.length - 1 ? ' last' : ''}">${esc(t)}</span>`).join('')}</div>`;
+  function routeHtml(path, won, trail) {
+    const tr = cosKey(trail === undefined ? eqId('trail') : trail);
+    return `<div class="route-line"${tr && tr !== 'classique' ? ` data-trail="${esc(tr)}"` : ''}>${path.map((t, i) => `${i ? '<span class="arrow">→</span>' : ''}<span class="stop${i === 0 ? ' first' : ''}${won && i === path.length - 1 ? ' last' : ''}">${esc(t)}</span>`).join('')}</div>`;
   }
 
   function showRoundResult(res) {
@@ -499,12 +1064,14 @@
         <div class="fact"><b>${res.backs}</b><span>retour${res.backs > 1 ? 's' : ''}</span></div>
         <div class="fact"><b>${res.cheats}</b><span>Ctrl+F</span></div>
       </div>
+      ${res.submit ? '<div class="gains" id="gains"><span class="muted">Enregistrement…</span></div>' : ''}
       ${routeHtml(res.path, res.won)}
       <div class="modal-actions">
         <button class="btn btn-primary" id="r-next" type="button">${last ? 'Voir le résultat' : 'Manche suivante'}</button>
         <button class="btn btn-light" id="r-view" type="button">Revoir la page</button>
       </div>`);
     requestAnimationFrame(() => requestAnimationFrame(() => { const bar = document.querySelector('.score-bar i'); if (bar) bar.style.width = pct + '%'; }));
+    fillGains('#gains', res.submit);
     $('#r-next').addEventListener('click', () => {
       closeModal();
       if (last) endGame(); else { G.idx++; startRound(); }
@@ -562,10 +1129,10 @@
       <div class="big-score">${fmtNum(total)} <small>/ ${fmtNum(max)}</small></div>
       <div class="score-bar"><i style="width:0"></i></div>
       ${vs}
-      <div class="rating-change ${delta >= 0 ? 'up' : 'down'}">
+      ${loggedIn() ? '<div class="gains" id="gains-total"><span class="muted">Enregistrement…</span></div>' : `<div class="rating-change ${delta >= 0 ? 'up' : 'down'}">
         <span class="tier-badge"><i style="background:${tierA.color}"></i>${tierA.name}</span>
         ${dailyAlready ? 'Défi du jour déjà joué : cote inchangée' : `${before} → ${p.rating} (${delta >= 0 ? '+' : ''}${delta})${tierA.name !== tierB.name ? (p.rating > before ? ' · promotion !' : ' · rétrogradation') : ''}`}
-      </div>
+      </div>`}
       ${G.results.length > 1 ? `<div class="scroll"><table class="rounds-table"><tr><th>#</th><th>Parcours</th><th class="num">Clics</th><th class="num">Temps</th><th class="num">Points</th></tr>${rows}</table></div>` : routeHtml(G.results[0].path, G.results[0].won)}
       <div class="modal-actions">
         <button class="btn btn-accent" id="e-challenge" type="button">Défier un ami</button>
@@ -573,6 +1140,12 @@
         <button class="btn btn-primary" id="e-again" type="button">Rejouer</button>
       </div>`);
     requestAnimationFrame(() => requestAnimationFrame(() => { const bar = document.querySelector('.score-bar i'); if (bar) bar.style.width = (total / max) * 100 + '%'; }));
+    if (loggedIn()) {
+      Promise.all(G.results.map((r) => r.submit || null)).then((list) => {
+        const el = $('#gains-total');
+        if (el) el.innerHTML = totalGainsHtml(list);
+      });
+    }
 
     const game = G;
     $('#e-share').addEventListener('click', async () => {
@@ -690,39 +1263,71 @@
   });
 
   // ---------- Classement ----------
-  let boardTab = 'players';
+  let boardTab = 'world';
+  let boardToken = 0;
+  const BOARD_HINT = {
+    world: 'Tous les joueurs avec un compte, classés par cote.',
+    week: 'Points marqués depuis lundi (parcours choisis à la main exclus).',
+    daily: 'Première tentative de chacun sur le défi du jour.',
+    local: 'Les pseudos joués sans compte sur cet appareil.',
+    history: 'Tes parties sur cet appareil.',
+  };
   function renderBoard() {
+    const my = ++boardToken;
     const me = getName();
-    const p = profile();
-    const t = tierOf(p.rating);
-    const next = TIERS.find((x) => x.min > p.rating);
-    $('#board-profile').innerHTML = me ? `
-      <div class="fact"><b class="tier-badge"><i style="background:${t.color}"></i>${t.name}</b><span>${esc(me)}${next ? ` · ${next.min - p.rating} pts avant ${next.name}` : ' · rang maximal'}</span></div>
-      <div class="fact"><b>${p.rating}</b><span>cote (record ${p.peak || p.rating})</span></div>
-      <div class="fact"><b>${p.games}</b><span>parties · ${p.rounds} manches</span></div>
-      <div class="fact"><b>${p.rounds ? fmtNum(p.totalScore / p.rounds) : '–'}</b><span>points par manche</span></div>
-      <div class="fact"><b>${fmtNum(p.best || 0)}</b><span>meilleure manche</span></div>` : '';
+    $('#board-hint').textContent = BOARD_HINT[boardTab] || '';
+    const prof = $('#board-profile');
+    if (loggedIn()) {
+      const m = ACC.me; const t = tierOf(m.rating); const next = TIERS.find((x) => x.min > m.rating);
+      prof.innerHTML = `
+        <div class="fact"><b class="tier-badge"><i style="background:${t.color}"></i>${t.name}</b><span>${esc(m.pseudo)}${next ? ` · ${next.min - m.rating} pts avant ${next.name}` : ' · rang maximal'}</span></div>
+        <div class="fact"><b>${m.rating}</b><span>cote (record ${m.peak})</span></div>
+        <div class="fact"><b>Niv. ${levelOf(m.xp)}</b><span>${fmtNum(m.xp)} XP</span></div>
+        <div class="fact"><b>${fmtNum(m.rounds)}</b><span>manches · ${fmtNum(m.wins)} cibles</span></div>
+        <div class="fact"><b>${m.rounds ? fmtNum(m.total_score / m.rounds) : '–'}</b><span>points par manche</span></div>`;
+    } else {
+      const p = profile(); const t = tierOf(p.rating);
+      prof.innerHTML = (me ? `
+        <div class="fact"><b class="tier-badge"><i style="background:${t.color}"></i>${t.name}</b><span>${esc(me)} · sur cet appareil</span></div>
+        <div class="fact"><b>${p.rating}</b><span>cote locale (record ${p.peak || p.rating})</span></div>
+        <div class="fact"><b>${p.rounds}</b><span>manches jouées</span></div>` : '') +
+        '<div class="fact board-cta"><span>Pour apparaître dans le classement mondial, crée un compte.</span><button class="btn btn-primary" type="button" data-acc="signup">Créer un compte</button></div>';
+    }
 
     const table = $('#board-table');
     const empty = (cols, msg) => `<tr><td class="empty" colspan="${cols}">${msg}</td></tr>`;
-    if (boardTab === 'players') {
+    const myPseudo = loggedIn() ? ACC.me.pseudo.toLowerCase() : '';
+    const isMe = (x) => myPseudo && String(x.pseudo).toLowerCase() === myPseudo;
+    const online = (cols, head, load, row, none) => {
+      table.innerHTML = head + empty(cols, 'Chargement…');
+      load().then((list) => {
+        if (my !== boardToken) return;
+        table.innerHTML = head + (list && list.length ? list.map(row).join('') : empty(cols, none));
+      }).catch((e) => { if (my === boardToken) table.innerHTML = head + empty(cols, esc(e.message)); });
+    };
+    if (boardTab === 'world') {
+      online(6, '<tr><th>#</th><th>Joueur</th><th>Rang</th><th class="num">Niveau</th><th class="num">Cote</th><th class="num">Moy./manche</th></tr>',
+        () => db('profiles?select=pseudo,rating,xp,rounds,total_score,equipped&rounds=gt.0&order=rating.desc,xp.desc&limit=100', { auth: false }),
+        (x, i) => { const tt = tierOf(x.rating); return `<tr class="${isMe(x) ? 'me' : ''}"><td class="pos">${i + 1}</td><td>${nameHtml(x.pseudo, x.equipped)}</td><td><span class="tier-badge"><i style="background:${tt.color}"></i>${tt.name}</span></td><td class="num">${levelOf(x.xp)}</td><td class="num"><b>${x.rating}</b></td><td class="num">${x.rounds ? fmtNum(x.total_score / x.rounds) : '–'}</td></tr>`; },
+        'Personne n\'est encore classé. Crée un compte et joue une manche !');
+    } else if (boardTab === 'week') {
+      online(4, '<tr><th>#</th><th>Joueur</th><th class="num">Manches</th><th class="num">Points</th></tr>',
+        () => rpc('weekly_board', {}, false),
+        (x, i) => `<tr class="${isMe(x) ? 'me' : ''}"><td class="pos">${i + 1}</td><td>${nameHtml(x.pseudo, x.equipped)}</td><td class="num">${fmtNum(x.rounds)}</td><td class="num"><b>${fmtNum(x.points)}</b></td></tr>`,
+        'Aucune manche cette semaine pour l\'instant.');
+    } else if (boardTab === 'daily') {
+      online(5, '<tr><th>#</th><th>Joueur</th><th class="num">Clics</th><th class="num">Temps</th><th class="num">Points</th></tr>',
+        () => rpc('daily_board', {}, false).then((l) => (l || []).sort((a, b) => b.score - a.score || a.elapsed_ms - b.elapsed_ms)),
+        (x, i) => `<tr class="${isMe(x) ? 'me' : ''}"><td class="pos">${i + 1}</td><td>${nameHtml(x.pseudo, x.equipped)}<div class="route">${esc((x.path || []).join(' → '))}</div></td><td class="num">${x.score ? x.clicks : '–'}</td><td class="num">${fmtTime(x.elapsed_ms)}</td><td class="num"><b>${fmtNum(x.score)}</b></td></tr>`,
+        'Personne n\'a encore joué le défi du jour avec un compte.');
+    } else if (boardTab === 'local') {
       const list = Object.values(profiles()).sort((a, b) => b.rating - a.rating);
       table.innerHTML = `<tr><th>#</th><th>Joueur</th><th>Rang</th><th class="num">Cote</th><th class="num">Parties</th><th class="num">Moy./manche</th></tr>` +
-        (list.length ? list.map((x, i) => { const tt = tierOf(x.rating); return `<tr class="${x.name === me ? 'me' : ''}"><td class="pos">${i + 1}</td><td>${esc(x.name)}</td><td><span class="tier-badge"><i style="background:${tt.color}"></i>${tt.name}</span></td><td class="num"><b>${x.rating}</b></td><td class="num">${x.games}</td><td class="num">${x.rounds ? fmtNum(x.totalScore / x.rounds) : '–'}</td></tr>`; }).join('') : empty(6, 'Aucun joueur pour l\'instant. Lance une partie !'));
-    } else if (boardTab === 'daily') {
-      const list = (store.get('dailyBoard', {})[todayKey()] || []).slice().sort((a, b) => b.score - a.score);
-      table.innerHTML = `<tr><th>#</th><th>Joueur</th><th class="num">Clics</th><th class="num">Temps</th><th class="num">Points</th></tr>` +
-        (list.length ? list.map((x, i) => `<tr class="${x.name === me ? 'me' : ''}"><td class="pos">${i + 1}</td><td>${esc(x.name)}<div class="route">${esc(x.path.join(' → '))}</div></td><td class="num">${x.won ? x.clicks : '–'}</td><td class="num">${fmtTime(x.elapsed)}</td><td class="num"><b>${fmtNum(x.score)}</b></td></tr>`).join('') : empty(5, 'Personne n\'a encore joué le défi du jour sur cet appareil.'));
-    } else if (boardTab === 'best') {
-      const list = [];
-      for (const g of store.get('history', [])) for (const r of g.rounds) if (r.won) list.push({ name: g.name, mode: g.mode, ...r });
-      list.sort((a, b) => b.score - a.score);
-      table.innerHTML = `<tr><th>#</th><th>Joueur</th><th>Parcours</th><th class="num">Clics</th><th class="num">Temps</th><th class="num">Points</th></tr>` +
-        (list.length ? list.slice(0, 50).map((x, i) => `<tr class="${x.name === me ? 'me' : ''}"><td class="pos">${i + 1}</td><td>${esc(x.name)}</td><td>${esc(x.start)} → ${esc(x.target)}<div class="route">${esc(DIFF_LABEL[x.mode] || '')}</div></td><td class="num">${x.clicks}</td><td class="num">${fmtTime(x.elapsed)}</td><td class="num"><b>${fmtNum(x.score)}</b></td></tr>`).join('') : empty(6, 'Aucune manche gagnée pour l\'instant.'));
+        (list.length ? list.map((x, i) => { const tt = tierOf(x.rating); return `<tr class="${x.name === me ? 'me' : ''}"><td class="pos">${i + 1}</td><td>${esc(x.name)}</td><td><span class="tier-badge"><i style="background:${tt.color}"></i>${tt.name}</span></td><td class="num"><b>${x.rating}</b></td><td class="num">${x.games}</td><td class="num">${x.rounds ? fmtNum(x.totalScore / x.rounds) : '–'}</td></tr>`; }).join('') : empty(6, 'Aucun joueur sur cet appareil.'));
     } else {
       const list = store.get('history', []).filter((g) => g.name === me);
       table.innerHTML = `<tr><th>Date</th><th>Mode</th><th>Parcours</th><th class="num">Points</th></tr>` +
-        (list.length ? list.slice(0, 50).map((g) => `<tr><td>${new Date(g.date).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}</td><td>${esc(DIFF_LABEL[g.mode] || g.mode)}</td><td>${g.rounds.map((r) => `${esc(r.start)} → ${esc(r.target)}${r.won ? '' : ' (abandon)'}`).join('<br>')}</td><td class="num"><b>${fmtNum(g.total)}</b> / ${fmtNum(g.max)}</td></tr>`).join('') : empty(4, 'Tu n\'as pas encore joué.'));
+        (list.length ? list.slice(0, 50).map((g) => `<tr><td>${new Date(g.date).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}</td><td>${esc(DIFF_LABEL[g.mode] || g.mode)}</td><td>${g.rounds.map((r) => `${esc(r.start)} → ${esc(r.target)}${r.won ? '' : ' (abandon)'}`).join('<br>')}</td><td class="num"><b>${fmtNum(g.total)}</b> / ${fmtNum(g.max)}</td></tr>`).join('') : empty(4, 'Tu n\'as pas encore joué sur cet appareil.'));
     }
   }
   segment('#seg-board', (v) => { boardTab = v; renderBoard(); }, boardTab);
@@ -733,7 +1338,11 @@
     for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id;
     document.querySelectorAll('[data-nav]').forEach((b) => b.setAttribute('aria-current', String(b.dataset.nav === id)));
     if (id === 'board') renderBoard();
-    if (id === 'home') { renderDaily(); renderMultiCard(); }
+    if (id === 'home') { renderDaily(); renderMultiCard(); renderMeStrip(); if (loggedIn()) loadQuests().then(renderMeStrip).catch(() => {}); }
+    if (id === 'profile') {
+      renderProfile();
+      if (loggedIn()) loadMe().then(() => { if (!$('#profile').hidden) renderProfile(); }).catch(() => {});
+    }
     if (id === 'lobby') renderLobby();
     window.scrollTo({ top: 0 });
   }
@@ -783,7 +1392,11 @@
 
   document.querySelectorAll('[data-nav]').forEach((b) => b.addEventListener('click', () => leaveGameGuard(() => showScreen(b.dataset.nav))));
   $('#go-home').addEventListener('click', () => leaveGameGuard(() => showScreen('home')));
-  $('#player-chip').addEventListener('click', () => { if (R && !R.done) return toast('Termine la partie avant de changer de pseudo.'); askName(() => { if (!$('#board').hidden) renderBoard(); }); });
+  $('#player-chip').addEventListener('click', () => {
+    if (loggedIn()) { leaveGameGuard(() => showScreen('profile')); return; }
+    if (R && !R.done) return toast('Termine la partie avant de changer de pseudo.');
+    accountModal(getName() ? 'login' : 'signup', () => { if (!$('#board').hidden) renderBoard(); });
+  });
 
   segment('#seg-diff', (v) => { settings.diff = v; store.set('diff', v); $('#diff-hint').textContent = DIFF_HINT[v]; }, settings.diff);
   $('#diff-hint').textContent = DIFF_HINT[settings.diff] || DIFF_HINT.facile;
@@ -806,8 +1419,6 @@
   // ---------- Multijoueur : salons via la base Supabase ----------
   // Un canal par salon. L'hôte détient l'état et le diffuse ; chaque joueur envoie sa progression.
   // Chacun signale sa présence toutes les 5 s ; un joueur qui recharge la page retrouve sa place.
-  const SUPABASE_URL = 'https://dyrmbcckbwqzycmqgwuf.supabase.co';
-  const SUPABASE_KEY = 'sb_publishable_MocVokSgC4FXklYDqzKXWA_1RdV79XT'; // clé publique, faite pour être dans le site
   const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   const MAX_PLAYERS = 8;
   const OFFLINE_DROP_MS = 90000; // un joueur absent plus longtemps quitte le salon
@@ -1026,7 +1637,7 @@
     });
   }
 
-  function sendHello() { broadcastMsg({ t: 'hello', name: getName() }); }
+  function sendHello() { broadcastMsg({ t: 'hello', name: getName(), cos: myCos() }); }
 
   function leaveRoom() {
     const ch = MP.channel; const code = MP.code; const wasHost = MP.role === 'host' && MP.joined;
@@ -1048,7 +1659,7 @@
   function snapshot() {
     return {
       t: 'state', code: MP.code, phase: MP.phase, round: MP.round, nRounds: MP.nRounds, settings: { diff: MP.settings.diff, rounds: MP.settings.rounds, mode: MP.settings.mode || 'random' }, pair: MP.pair,
-      players: MP.players.map(({ id, name, host, total, prog, offline }) => ({ id, name, host, total, prog, offline: !!offline })),
+      players: MP.players.map(({ id, name, host, total, prog, offline, cos }) => ({ id, name, host, total, prog, offline: !!offline, cos: cos || null })),
     };
   }
   function pushState() {
@@ -1070,8 +1681,9 @@
     if (MP.role !== 'host' || !id) return;
     let p = MP.players.find((x) => x.id === id);
     if (d.t === 'hello') {
-      if (p) { // retour d'un joueur (rechargement, coupure)
+      if (p) { // retour d'un joueur (rechargement, coupure, connexion à son compte)
         p.offline = 0;
+        p.cos = cleanCos(d.cos);
         broadcastMsg({ t: 'welcome', to: id }); pushState();
         return;
       }
@@ -1082,7 +1694,7 @@
       while (taken.has(name)) name = base.slice(0, 17) + ' ' + k++;
       // Un joueur qui arrive en pleine manche attend la suivante.
       const late = MP.phase === 'playing' ? { done: true, won: false, score: 0, clicks: 0, elapsed: 0, late: true } : null;
-      MP.players.push({ id, name, host: false, total: 0, prog: late, offline: 0 });
+      MP.players.push({ id, name, host: false, total: 0, prog: late, offline: 0, cos: cleanCos(d.cos) });
       broadcastMsg({ t: 'welcome', to: id });
       pushState();
       return;
@@ -1166,6 +1778,7 @@
       if (!Array.isArray(d.players)) return;
       MP.state = d;
       recapFromState(d);
+      trySubmitMulti();
       if (d.phase === 'final' && !MP.recapSent) { MP.recapSent = true; resendPaths(); }
       if (d.phase !== 'final') MP.recapSent = false;
       if (MP.role !== 'host') { MP.phase = d.phase; MP.round = d.round; MP.nRounds = d.nRounds; MP.settings = d.settings || MP.settings; }
@@ -1228,6 +1841,11 @@
 
   function recordMulti(res) {
     if (!res) return;
+    if (loggedIn()) {
+      const st = MP.state;
+      MP.toSubmit = { res, round: G ? G.mround : MP.round, mode: st && st.settings && st.settings.mode === 'custom' ? 'multi-custom' : 'multi' };
+      trySubmitMulti();
+    }
     const p = profile(G ? G.player : getName());
     const delta = ratingDelta(res.score, res.won);
     p.rating = Math.max(0, p.rating + delta);
@@ -1239,6 +1857,23 @@
     hist.unshift({ name: p.name, mode: 'multi', date: Date.now(), day: todayKey(), total: res.score, max: MAX_ROUND, rounds: [res] });
     store.set('history', hist.slice(0, 300));
     renderPlayerChip();
+  }
+
+  // Enregistrement sur le compte, une fois que l'hôte a donné la place d'arrivée.
+  function trySubmitMulti() {
+    const t = MP.toSubmit; const st = MP.state;
+    if (!t || !st || !loggedIn()) return;
+    const me = st.players.find((p) => p.id === MP.myId);
+    const sameRound = st.round === t.round && (st.phase === 'playing' || st.phase === 'roundEnd');
+    if (sameRound && !(me && me.prog && me.prog.done)) return; // on attend la réponse de l'hôte
+    MP.toSubmit = null;
+    const extra = {};
+    if (sameRound && me.prog.won && me.prog.rank) {
+      extra.rank = me.prog.rank;
+      extra.players = Math.max(me.prog.rank, st.players.filter((p) => !(p.prog && p.prog.late)).length);
+    }
+    t.res.submit = submitRound(t.res, t.mode, extra);
+    if (t.res.submit) t.res.submit.then((g) => { t.res.gains = g || false; renderMultiRoundModal(); });
   }
 
   // --- affichage ---
@@ -1290,21 +1925,22 @@
   }
   function recapFromState(d) {
     if (!MP.recap) recapReset();
-    for (const p of d.players) { MP.recap.names[p.id] = String(p.name).slice(0, 20); MP.recap.totals[p.id] = Number(p.total) || 0; }
+    if (!MP.recap.cos) MP.recap.cos = {};
+    for (const p of d.players) { MP.recap.names[p.id] = String(p.name).slice(0, 20); MP.recap.totals[p.id] = Number(p.total) || 0; MP.recap.cos[p.id] = cleanCos(p.cos); }
     if ((d.phase === 'playing' || d.phase === 'roundEnd') && d.pair) {
       const x = recapRound(d.round, d.pair);
       for (const p of d.players) if (p.prog && p.prog.done && !p.prog.late) x.res[p.id] = { rank: p.prog.rank || 0, score: p.prog.score || 0, won: !!p.prog.won };
     }
     saveRecap();
   }
-  function pathItem(name, info, res, isMe) {
-    const who = `<b>${esc(name)}</b>${isMe ? ' (toi)' : ''}`;
+  function pathItem(name, info, res, isMe, cos) {
+    const who = `<b>${nameHtml(name, cos, false)}</b>${isMe ? ' (toi)' : ''}`;
     const metaParts = [];
     if (res) metaParts.push(res.won ? `${res.rank ? ordinal(res.rank) + ' · ' : ''}${fmtNum(res.score)} pts` : 'abandon');
     if (info && info.won) metaParts.push(`${info.clicks} clic${info.clicks > 1 ? 's' : ''} · ${fmtTime(info.elapsed)}`);
     if (info && !info.won && !res) metaParts.push('abandon');
     const meta = metaParts.length ? ` · <span class="muted">${esc(metaParts.join(' · '))}</span>` : '';
-    return `<div class="path-item"><div class="path-who">${who}${meta}</div>${info ? routeHtml(info.path, info.won) : '<p class="hint" style="margin:0">Chemin pas encore reçu.</p>'}</div>`;
+    return `<div class="path-item"><div class="path-who">${who}${meta}</div>${info ? routeHtml(info.path, info.won, isMe ? undefined : (cos && cos.trail) || '') : '<p class="hint" style="margin:0">Chemin pas encore reçu.</p>'}</div>`;
   }
   // Chemins de la manche en cours (tableau de fin de manche)
   function pathsHtml(st) {
@@ -1315,7 +1951,7 @@
     const items = order.map((p) => {
       const info = x.byId[p.id];
       if (!info && !(p.prog && p.prog.done)) return `<div class="path-item"><div class="path-who"><b>${esc(p.name)}</b> · <span class="muted">en course…</span></div></div>`;
-      return pathItem(p.name, info, x.res[p.id], p.id === MP.myId);
+      return pathItem(p.name, info, x.res[p.id], p.id === MP.myId, cleanCos(p.cos));
     }).join('');
     return items ? `<div class="paths"><h3>Les chemins</h3>${items}</div>` : '';
   }
@@ -1328,7 +1964,7 @@
     const tabs = ids.map((id) => `<button type="button" class="chip-btn" data-recap="${esc(id)}" aria-pressed="${id === pid}">${esc(MP.recap.names[id])}</button>`).join('');
     const body = rounds.map((r) => {
       const x = MP.recap.rounds[String(r)];
-      return `<div class="recap-round"><h3>Manche ${r + 1}${x.start ? ` · ${esc(x.start)} → ${esc(x.target)}` : ''}</h3>${pathItem(name, x.byId[pid], x.res[pid], pid === MP.myId)}</div>`;
+      return `<div class="recap-round"><h3>Manche ${r + 1}${x.start ? ` · ${esc(x.start)} → ${esc(x.target)}` : ''}</h3>${pathItem(name, x.byId[pid], x.res[pid], pid === MP.myId, MP.recap.cos && MP.recap.cos[pid])}</div>`;
     }).join('') || '<p class="hint">Aucune manche jouée.</p>';
     openModal(`<h2>Récap de ${esc(name)}</h2>
       <p class="sub">${fmtNum(MP.recap.totals[pid] || 0)} points · ${rounds.length} manche${rounds.length > 1 ? 's' : ''}</p>
@@ -1350,7 +1986,7 @@
     box.innerHTML = st.players.map((p) => {
       const s = statusOf(p);
       const running = !p.offline && (!p.prog || !p.prog.done);
-      return `<span class="race-chip ${s.cls}${p.id === MP.myId ? ' me' : ''}">${running ? '<i class="pulse"></i>' : ''}${esc(p.name)} · ${esc(s.txt)}</span>`;
+      return `<span class="race-chip ${s.cls}${p.id === MP.myId ? ' me' : ''}">${running ? '<i class="pulse"></i>' : ''}${nameHtml(p.name, cleanCos(p.cos), false)} · ${esc(s.txt)}</span>`;
     }).join('');
   }
 
@@ -1376,7 +2012,7 @@
     const isHost = MP.role === 'host';
     const rows = roundPlayers.map((p, i) => {
       const s = statusOf(p);
-      return `<tr class="${p.id === MP.myId ? 'me' : ''}"><td>${i + 1}</td><td>${esc(p.name)}</td><td class="num">${esc(s.txt)}</td><td class="num"><b>${fmtNum(p.total)}</b></td></tr>`;
+      return `<tr class="${p.id === MP.myId ? 'me' : ''}"><td>${i + 1}</td><td>${nameHtml(p.name, cleanCos(p.cos), false)}</td><td class="num">${esc(s.txt)}</td><td class="num"><b>${fmtNum(p.total)}</b></td></tr>`;
     }).join('');
     let actions;
     if (isHost) {
@@ -1390,6 +2026,7 @@
       <p class="sub">Manche ${st.round + 1}/${st.nRounds} · ${esc(res.start)} → ${esc(res.target)}</p>
       <div class="big-score">${myRound && myRound.done ? fmtNum(myRound.score) : '…'} <small>/ ${fmtNum(MAX_ROUND)}</small></div>
       ${myRound && myRound.won && myRound.rank ? `<p class="sub">${myRound.rank === 1 ? 'Premier arrivé !' : `Arrivé ${myRound.rank}e`} · ${fmtTime(myRound.elapsed)}</p>` : ''}
+      ${res.submit ? `<div class="gains">${res.gains === undefined ? '<span class="muted">Enregistrement…</span>' : gainsHtml(res.gains)}</div>` : ''}
       ${routeHtml(res.path, res.won)}
       <h3 style="margin:4px 0 8px">Classement de la manche</h3>
       <div class="scroll"><table class="live-table"><tr><td></td><td><b>Joueur</b></td><td class="num"><b>Manche</b></td><td class="num"><b>Total</b></td></tr>${rows}</table></div>
@@ -1411,7 +2048,7 @@
     $('#lb-players-title').textContent = final ? 'Classement final' : `Joueurs (${st.players.length}/${MAX_PLAYERS})`;
     $('#lb-players').innerHTML = list.map((p, i) => `<li class="${p.id === MP.myId ? 'me' : ''}${final && i === 0 ? ' gold' : ''}">
         <span class="pos">${showPts ? i + 1 : ''}</span>
-        ${final ? `<button type="button" class="nm nm-btn" data-recap="${esc(p.id)}" title="Voir ses chemins">${esc(p.name)}</button>` : `<span class="nm">${esc(p.name)}</span>`}
+        ${final ? `<button type="button" class="nm nm-btn" data-recap="${esc(p.id)}" title="Voir ses chemins">${nameHtml(p.name, cleanCos(p.cos))}</button>` : `<span class="nm">${nameHtml(p.name, cleanCos(p.cos))}</span>`}
         ${p.host ? '<span class="tag">hôte</span>' : ''}${p.offline ? '<span class="tag">déconnecté</span>' : ''}${p.id === MP.myId ? '<span class="tag">toi</span>' : ''}
         ${showPts ? `<span class="pts">${fmtNum(p.total)}</span>` : ''}
       </li>`).join('');
@@ -1477,7 +2114,7 @@
       mpStatus('Tu es dans le salon ' + MP.code + (MP.role === 'host' ? ' (hôte).' : '.'));
     } else {
       btn.textContent = 'Créer un salon';
-      if (!MP.channel) mpStatus('Partie en direct jusqu\'à 8 joueurs, sans compte.');
+      if (!MP.channel) mpStatus('Partie en direct jusqu\'à 8 joueurs.');
     }
   }
 
@@ -1553,6 +2190,9 @@
 
   // ---------- Démarrage ----------
   renderPlayerChip();
+  if (ACC.session) {
+    loadMe().then((m) => { if (m) afterLogin(); }).catch(() => { /* hors ligne : on réessaiera */ });
+  }
   readChallenge();
   showScreen('home');
   readRoomHash();

@@ -20,6 +20,7 @@
   <nav>
     <button type="button" data-nav="home">Jouer</button>
     <button type="button" data-nav="board">Classement</button>
+    <button type="button" data-nav="profile">Profil</button>
     <button type="button" data-nav="lobby" id="nav-lobby" hidden>Salon</button>
   </nav>
   <button class="player" id="player-chip" type="button" title="Changer de pseudo">
@@ -48,6 +49,8 @@
         </div>
         <button class="btn btn-accent" id="cb-play" type="button">Relever le défi</button>
       </div>
+
+      <div class="me-strip" id="me-strip"></div>
 
       <div class="modes">
         <article class="mode mode-quick">
@@ -87,7 +90,7 @@
             <input id="mp-code" type="text" maxlength="4" placeholder="K7QF" autocomplete="off" autocapitalize="characters" spellcheck="false">
             <button class="btn btn-accent" id="mp-join" type="button">Rejoindre</button>
           </div>
-          <p class="hint" id="mp-status">Partie en direct jusqu'à 8 joueurs, sans compte.</p>
+          <p class="hint" id="mp-status">Partie en direct jusqu'à 8 joueurs.</p>
           <button class="btn btn-primary" id="mp-create" type="button">Créer un salon</button>
         </article>
 
@@ -116,6 +119,7 @@
           <li><b>Retour possible</b> avec le bouton « Retour », mais il compte comme un clic.</li>
           <li><b>Score sur 5 000 par manche.</b> 100 % pendant 20 s, puis une baisse douce avec le temps. Les 5 premiers clics sont gratuits, ensuite −10 % tous les 5 clics (au plus −50 %). En multijoueur, le premier arrivé marque le plus. Le chrono s'arrête pendant le chargement des pages.</li>
           <li><b>Classement.</b> Chaque partie fait monter ou baisser ta cote, de Bronze à Légende.</li>
+          <li><b>Progression.</b> Avec un compte, chaque manche rapporte de l'XP et des Liens, à dépenser en cosmétiques dans la boutique. Défis du jour et de la semaine, badges et séries de jours en bonus. Les parcours choisis à la main rapportent un peu d'XP, mais ni Liens ni cote.</li>
         </ul>
       </div>
     </div>
@@ -179,19 +183,25 @@
     </div>
   </section>
 
+  <!-- PROFIL : progression, défis, badges, boutique -->
+  <section id="profile" class="screen" hidden>
+    <div class="band" id="pf"></div>
+  </section>
+
   <!-- CLASSEMENT -->
   <section id="board" class="screen" hidden>
     <div class="band">
       <div class="board-head">
         <h1>Classement</h1>
         <div class="seg" id="seg-board" role="tablist">
-          <button type="button" data-v="players" aria-pressed="true">Joueurs</button>
+          <button type="button" data-v="world" aria-pressed="true">Mondial</button>
+          <button type="button" data-v="week">Semaine</button>
           <button type="button" data-v="daily">Défi du jour</button>
-          <button type="button" data-v="best">Meilleures manches</button>
+          <button type="button" data-v="local">Cet appareil</button>
           <button type="button" data-v="history">Mes parties</button>
         </div>
       </div>
-      <p class="hint">Classement de cet appareil : chaque pseudo joué ici y figure. Le classement en ligne entre tous les joueurs arrive dans une prochaine version.</p>
+      <p class="hint" id="board-hint"></p>
       <div class="board-profile" id="board-profile"></div>
       <div class="scroll"><table class="board-table" id="board-table"></table></div>
     </div>
@@ -202,6 +212,7 @@
   <div class="modal-box" id="modal-box" role="dialog" aria-modal="true"></div>
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="rewards" id="rewards" aria-live="polite"></div>
 
 <script src="ricochet.js"></script>
 </body>
