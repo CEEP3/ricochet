@@ -225,24 +225,27 @@
   let R = null; // manche en cours
   let tick = 0;
 
-  // Barème : seul le temps compte, pas le nombre de pages visitées.
+  // Barème : surtout le temps, avec une pénalité par tranche de 5 clics.
   // 100 % jusqu'à 20 s, puis baisse douce (−1 % toutes les 6 s), jamais sous 40 %.
   // Ex. : 1 min ≈ 4 670, 2 min ≈ 4 170, 3 min ≈ 3 670, 5 min ≈ 2 670, au-delà de 6 min 20 : 2 000.
   function timeFactor(ms) { return Math.min(1, Math.max(0.4, 1 - (ms / 1000 - 20) / 600)); }
+  // Pénalité de clics : les 5 premiers sont gratuits, puis −10 % par tranche de 5 clics (au plus −50 %).
+  // 1–5 clics : 0 % · 6–10 : −10 % · 11–15 : −20 % · 16–20 : −30 % · 21–25 : −40 % · 26 et plus : −50 %.
+  function clickFactor(clicks) { return Math.max(0.5, 1 - 0.1 * Math.floor(Math.max(0, (clicks || 0) - 1) / 5)); }
   function roundScore(r) {
     if (!r.won) return 0;
-    return Math.round(MAX_ROUND * timeFactor(r.elapsed) * Math.pow(0.9, r.cheats || 0));
+    return Math.round(MAX_ROUND * timeFactor(r.elapsed) * clickFactor(r.clicks) * Math.pow(0.9, r.cheats || 0));
   }
   // En multijoueur, l'ordre d'arrivée compte : 3 000 points selon la place, 2 000 selon le temps.
-  function multiScore(rank, nPlayers, ms, cheats) {
+  function multiScore(rank, nPlayers, ms, cheats, clicks) {
     const place = nPlayers > 1 ? 1 - (rank - 1) / nPlayers : 1;
-    return Math.round((3000 * place + 2000 * timeFactor(ms)) * Math.pow(0.9, cheats || 0));
+    return Math.round((3000 * place + 2000 * timeFactor(ms)) * clickFactor(clicks) * Math.pow(0.9, cheats || 0));
   }
   // Variation de cote : une manche à ~3 500 points ne fait rien bouger.
   function ratingDelta(score, won) { return won ? Math.round((score - 3500) / 60) : -20; }
   function liveScore() {
     if (!R) return 0;
-    return roundScore({ ...R, won: true, elapsed: elapsed() });
+    return roundScore({ ...R, won: true, clicks: R.clicks + 1, elapsed: elapsed() });
   }
 
   function elapsed() { return R ? R.elapsed + (R.activeSince ? performance.now() - R.activeSince : 0) : 0; }
@@ -1090,7 +1093,7 @@
       const won = !!d.won && !!d.done;
       const elapsedMs = Math.max(0, Math.round(Number(d.elapsed) || 0));
       const rank = won ? MP.players.filter((x) => x.prog && x.prog.won).length + 1 : 0;
-      const score = won ? multiScore(rank, MP.roundPlayers || MP.players.length, elapsedMs, Math.max(0, Number(d.cheats) || 0)) : 0;
+      const score = won ? multiScore(rank, MP.roundPlayers || MP.players.length, elapsedMs, Math.max(0, Number(d.cheats) || 0), Math.max(0, Number(d.clicks) || 0)) : 0;
       p.prog = { clicks: Math.max(0, Math.round(Number(d.clicks) || 0)), elapsed: elapsedMs, done: !!d.done, won, score, rank };
       if (p.prog.done) p.total += p.prog.score;
       checkRoundEnd();

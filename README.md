@@ -18,9 +18,9 @@ Jeu dans le navigateur : relier une page Wikipédia de départ à une page cible
 
 - Seuls les liens vers des articles comptent (pas de fichiers, catégories, portails, liens externes ni liens rouges).
 - Pas de barre de recherche ; Ctrl+F coûte 10 % du score à chaque tentative.
-- Retour possible.
-- Score sur 5 000 par manche selon le temps seulement (le nombre de pages ne compte pas) : 100 % pendant 20 s, puis −1 % toutes les 6 s, plancher à 2 000 si la cible est trouvée. Le chrono s'arrête pendant le chargement des pages.
-- En multijoueur : 3 000 points selon l'ordre d'arrivée (le premier les prend tous) + 2 000 selon le temps.
+- Retour possible, compté comme un clic.
+- Score sur 5 000 par manche : 100 % pendant 20 s, puis −1 % toutes les 6 s (jamais sous 40 %). Pénalité de clics : les 5 premiers sont gratuits, puis −10 % par tranche de 5 clics, au plus −50 %. Le chrono s'arrête pendant le chargement des pages.
+- En multijoueur : 3 000 points selon l'ordre d'arrivée (le premier les prend tous) + 2 000 selon le temps, avec la même pénalité de clics.
 
 ## Classement
 
