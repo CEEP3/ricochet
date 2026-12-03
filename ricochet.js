@@ -794,36 +794,16 @@
   window.addEventListener('beforeunload', (e) => { if (R && !R.done) { e.preventDefault(); e.returnValue = ''; } });
   window.addEventListener('hashchange', () => { readChallenge(); readRoomHash(); });
 
-  // ---------- Multijoueur : salons temps réel via Supabase Realtime ----------
+  // ---------- Multijoueur : salons via la base Supabase ----------
   // Un canal par salon. L'hôte détient l'état et le diffuse ; chaque joueur envoie sa progression.
-  // La présence Supabase signale qui est connecté ; un joueur qui recharge la page retrouve sa place.
+  // Chacun signale sa présence toutes les 5 s ; un joueur qui recharge la page retrouve sa place.
   const SUPABASE_URL = 'https://dyrmbcckbwqzycmqgwuf.supabase.co';
   const SUPABASE_KEY = 'sb_publishable_MocVokSgC4FXklYDqzKXWA_1RdV79XT'; // clé publique, faite pour être dans le site
-  const SUPABASE_JS = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/dist/umd/supabase.js';
   const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   const MAX_PLAYERS = 8;
   const OFFLINE_DROP_MS = 90000; // un joueur absent plus longtemps quitte le salon
   const HOST_GONE_MS = 25000; // sans hôte pendant ce délai, le salon est fermé
   const MP = { channel: null, role: null, code: '', myId: '', joined: false, players: [], settings: { diff: 'facile', rounds: 3 }, phase: 'lobby', round: 0, nRounds: 3, pair: null, state: null, lastRes: null, starting: false, timers: [], hostLastSeen: 0, lostToast: false };
-
-  let sbClient = null; let sbLoading = null;
-  function loadSupabase() {
-    if (sbClient) return Promise.resolve(sbClient);
-    if (!sbLoading) {
-      sbLoading = new Promise((ok, ko) => {
-        const done = () => {
-          try { sbClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: false, autoRefreshToken: false }, realtime: { params: { eventsPerSecond: 20 } } }); ok(sbClient); }
-          catch (e) { sbLoading = null; ko(new Error('Module multijoueur indisponible.')); }
-        };
-        if (window.supabase && window.supabase.createClient) { done(); return; }
-        const sc = document.createElement('script');
-        sc.src = SUPABASE_JS; sc.onload = done;
-        sc.onerror = () => { sbLoading = null; ko(new Error('Impossible de charger le module multijoueur. Vérifie ta connexion.')); };
-        document.head.appendChild(sc);
-      });
-    }
-    return sbLoading;
-  }
 
   const newCode = () => Array.from({ length: 4 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
   const newId = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
@@ -837,38 +817,104 @@
   function later(fn, ms) { const id = setTimeout(fn, ms); MP.timers.push(id); return id; }
   function every(fn, ms) { const id = setInterval(fn, ms); MP.timers.push(id); return id; }
 
+  // Transport : une table de messages dans la base Supabase, lue toutes les secondes.
+  // Uniquement des requêtes web classiques : ça passe partout (pas de WebSocket).
+  const MSG_URL = SUPABASE_URL + '/rest/v1/ricochet_messages';
+  const POLL_MS = 900;
+  const PING_MS = 5000;
+  const PRESENCE_MS = 16000;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  async function sbFetch(query, opts = {}) {
+    const ctl = new AbortController();
+    const to = setTimeout(() => ctl.abort(), 10000);
+    try {
+      const r = await fetch(MSG_URL + query, {
+        ...opts, signal: ctl.signal,
+        headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json', ...(opts.method === 'POST' ? { Prefer: 'return=minimal' } : {}) },
+      });
+      if (!r.ok) {
+        const txt = await r.text().catch(() => '');
+        const err = new Error('HTTP ' + r.status); err.status = r.status; err.body = txt; throw err;
+      }
+      return opts.method === 'POST' ? null : r.json();
+    } finally { clearTimeout(to); }
+  }
+
+  function loadSupabase() { return Promise.resolve(); }
+
   function presenceList() {
-    const st = MP.channel ? MP.channel.presenceState() : {};
-    const out = [];
-    for (const k of Object.keys(st)) for (const m of st[k] || []) out.push({ key: k, ...m });
+    const ch = MP.channel; const out = [];
+    if (!ch) return out;
+    const now = Date.now();
+    for (const [id, s] of ch.seen) if (id === MP.myId || now - s.at < PRESENCE_MS) out.push({ id, host: s.host });
     return out;
   }
 
-  // Ouvre le canal du salon ; onReady est appelé une fois abonné.
-  function openChannel(code, onReady) {
-    const ch = sbClient.channel('ricochet-salon-' + code, { config: { broadcast: { self: true, ack: false }, presence: { key: MP.myId } } });
+  // Ouvre le "canal" du salon ; onReady est appelé une fois la lecture en place.
+  async function openChannel(code, onReady) {
+    const ch = { code, lastId: 0, seen: new Map(), alive: true, fails: 0, queue: Promise.resolve() };
     MP.channel = ch;
-    ch.on('broadcast', { event: 'm' }, ({ payload }) => { if (MP.channel === ch) route(payload); });
-    ch.on('presence', { event: 'sync' }, () => { if (MP.channel === ch) onPresence(); });
-    let first = true;
-    ch.subscribe((status) => {
+    ch.seen.set(MP.myId, { at: Date.now(), host: MP.role === 'host' });
+    try {
+      const since = new Date(Date.now() - PRESENCE_MS).toISOString();
+      const [last, recent] = await Promise.all([
+        sbFetch(`?code=eq.${code}&select=id&order=id.desc&limit=1`),
+        sbFetch(`?code=eq.${code}&created_at=gt.${encodeURIComponent(since)}&select=sender,payload&order=id.desc&limit=100`),
+      ]);
       if (MP.channel !== ch) return;
-      if (status === 'SUBSCRIBED') {
-        ch.track({ id: MP.myId, name: getName(), host: MP.role === 'host' }).catch(() => {});
-        if (!first) { MP.lostToast = false; toast('Reconnecté au salon.'); if (MP.role === 'guest') sendHello(); else pushState(); }
-        if (first) { first = false; onReady(); }
-      } else if ((status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') && !first && !MP.lostToast) {
-        MP.lostToast = true; toast('Connexion perdue, reconnexion…', true);
-      } else if ((status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') && first) {
-        // supabase-js réessaie tout seul ; on prévient si ça dure
-        later(() => { if (MP.channel === ch && first) { toast('Le serveur multijoueur ne répond pas. Réessaie dans un instant.', true); leaveRoom(); showScreen('home'); } }, 12000);
+      ch.lastId = (last[0] && last[0].id) || 0;
+      for (const r of recent) if (r.sender !== MP.myId && !ch.seen.has(r.sender)) ch.seen.set(r.sender, { at: Date.now(), host: !!(r.payload && r.payload.h) });
+    } catch (e) {
+      if (MP.channel !== ch) return;
+      toast(e.status === 404 || /ricochet_messages/.test(e.body || '')
+        ? 'Le multijoueur n\'est pas encore installé dans Supabase (table manquante).'
+        : 'Le serveur multijoueur ne répond pas. Réessaie dans un instant.', true);
+      leaveRoom(); showScreen('home');
+      return;
+    }
+    poll(ch);
+    every(() => { if (MP.channel === ch) broadcastMsg({ t: 'ping' }); }, PING_MS);
+    broadcastMsg({ t: 'ping' });
+    onReady();
+  }
+
+  async function poll(ch) {
+    while (ch.alive && MP.channel === ch) {
+      try {
+        const rows = await sbFetch(`?code=eq.${ch.code}&id=gt.${ch.lastId}&select=id,sender,payload&order=id.asc&limit=200`);
+        if (!ch.alive || MP.channel !== ch) return;
+        if (ch.fails >= 3) toast('Reconnecté au salon.');
+        ch.fails = 0;
+        for (const r of rows) {
+          ch.lastId = Math.max(ch.lastId, r.id);
+          const d = r.payload || {};
+          ch.seen.set(r.sender, { at: Date.now(), host: !!d.h });
+          if (r.sender === MP.myId || d.t === 'ping') continue; // nos propres messages sont déjà traités
+          route({ ...d, from: r.sender });
+        }
+        onPresence();
+      } catch {
+        ch.fails++;
+        if (ch.fails === 3) toast('Connexion perdue, reconnexion…', true);
       }
-    });
+      await sleep(ch.fails ? Math.min(5000, POLL_MS * (1 + ch.fails)) : POLL_MS);
+    }
   }
 
   function broadcastMsg(msg) {
-    if (!MP.channel) return;
-    MP.channel.send({ type: 'broadcast', event: 'm', payload: { ...msg, from: MP.myId } }).catch(() => {});
+    const ch = MP.channel;
+    if (!ch) return;
+    const payload = { ...msg, h: MP.role === 'host' };
+    // Traité tout de suite chez soi (comme un écho), puis envoyé aux autres dans l'ordre.
+    if (msg.t !== 'ping') setTimeout(() => { if (MP.channel === ch) route({ ...payload, from: MP.myId }); }, 0);
+    ch.queue = ch.queue.then(async () => {
+      for (let i = 0; i < 3; i++) {
+        try { await sbFetch('', { method: 'POST', body: JSON.stringify({ code: ch.code, sender: MP.myId, payload }) }); return; }
+        catch { await sleep(600 * (i + 1)); }
+      }
+    });
+    return ch.queue;
   }
 
   // Aiguillage des messages reçus
@@ -952,7 +998,7 @@
       const t0 = Date.now();
       const iv = every(() => {
         if (MP.joined || MP.code !== code) { clearInterval(iv); return; }
-        if (Date.now() - t0 > 9000) {
+        if (Date.now() - t0 > 12000) {
           clearInterval(iv);
           toast(presenceList().some((p) => p.host) ? 'L\'hôte ne répond pas. Réessaie.' : 'Salon introuvable : vérifie le code.', true);
           leaveRoom(); mpStatus('Salon introuvable.');
@@ -972,10 +1018,7 @@
     Object.assign(MP, { channel: null, role: null, code: '', myId: '', joined: false, players: [], phase: 'lobby', state: null, timers: [], lastRes: null, starting: false, hostLastSeen: 0, lostToast: false });
     if (code) { sess.del('mp:' + code); sess.del('mphost:' + code); }
     if (/salon=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
-    if (ch) {
-      // laisse partir le message "closed" avant de fermer
-      setTimeout(() => { try { ch.untrack(); sbClient.removeChannel(ch); } catch { /* déjà fermé */ } }, wasHost ? 300 : 0);
-    }
+    if (ch) ch.alive = false;
     renderMultiCard();
   }
 
