@@ -56,8 +56,6 @@
   const PB = location.hostname.endsWith('.pages.dev') ? SERVEUR + '/pb/api' : new URL('../pb/api', location.href).pathname;
   // Le serveur des comptes s'éteint la nuit pour économiser l'électricité (réglage du panneau du serveur).
   const NUIT = 'de 3 h à 12 h 30';
-  // Page de dons (Liberapay). Vide : le bouton « Soutenir Ricochet » reste caché.
-  const DON_URL = '';
 
   // Articles connus servant aux tirages "faciles", aux cibles et au défi du jour.
   const POOL = [
@@ -2362,8 +2360,7 @@
   const heroObserver = new ResizeObserver(drawHero);
   heroObserver.observe($('#hero-route'));
 
-  // ---------- Pied de page : dons, et serveur des comptes endormi ----------
-  if (DON_URL) { $('#don-link').href = DON_URL; $('#don-wrap').hidden = false; }
+  // ---------- Serveur des comptes endormi ----------
   (async () => {
     const ctl = new AbortController();
     const to = setTimeout(() => ctl.abort(), 8000);

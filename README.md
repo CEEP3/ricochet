@@ -54,5 +54,4 @@ serveur de la maison est éteint. Réglages du projet Cloudflare Pages, relié �
 construction `sh cloudflare-pages.sh`, dossier de sortie `dist`. Sur une adresse `….pages.dev`, le jeu appelle
 PocketBase à l'adresse complète du serveur ; si le serveur dort, un message invite à jouer sans compte.
 
-Pages légales : `infos.html` (mentions légales, confidentialité, conditions). Dons : renseigner `DON_URL` dans
-`ricochet.js` pour afficher le bouton « Soutenir Ricochet ».
+Pages légales : `infos.html` (mentions légales, confidentialité, conditions).
