@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ricochet a déménagé</title>
+<noscript><meta http-equiv="refresh" content="0; url=https://serveur.tail43c9a7.ts.net/ricochet/"></noscript>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 34rem; margin: 3rem auto; padding: 0 1rem; line-height: 1.5 }
+</style>
+</head>
+<body>
+<h1>Ricochet a déménagé</h1>
+<p>Passage à la nouvelle adresse…</p>
+<p>Nouvelle adresse : <a href="https://serveur.tail43c9a7.ts.net/ricochet/">https://serveur.tail43c9a7.ts.net/ricochet/</a></p>
+<p>Tu as un compte ? Reconnecte-toi là-bas avec ton pseudo et ton mot de passe habituels : ta progression t'attend.</p>
+<script>
+// Redirection vers le serveur CEEP3, en emportant les données de Ricochet enregistrées sur cet appareil pour
+// l'ancienne adresse (historique, profils locaux, pseudo, réglages ; jamais la session de connexion).
+// Elles voyagent dans la fin de l'adresse (#ceep3-demenagement=…) : le navigateur ne l'envoie à aucun serveur,
+// et la nouvelle adresse l'efface dès qu'elle a rangé les données. Un lien de défi ou de salon (#…) est gardé.
+(function () {
+  var NEUF = 'https://serveur.tail43c9a7.ts.net/ricochet/', LIMITE = 500000;
+  var suite = location.hash || '';
+  function collecter() {
+    var donnees = {}, n = 0;
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (k && k.indexOf('ricochet:') === 0 && k !== 'ricochet:session') { donnees[k] = localStorage.getItem(k); n++; }
+      }
+    } catch (e) {}
+    return n ? { app: 'ricochet', donnees: donnees, suite: suite } : null;
+  }
+  function base64url(octets) {
+    var s = '', i;
+    for (i = 0; i < octets.length; i += 0x8000) s += String.fromCharCode.apply(null, octets.subarray(i, i + 0x8000));
+    return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  function emballer(o) {
+    var octets = new TextEncoder().encode(JSON.stringify(o));
+    if (!window.CompressionStream) return Promise.resolve('j.' + base64url(octets));
+    var flux = new Blob([octets]).stream().pipeThrough(new CompressionStream('gzip'));
+    return new Response(flux).arrayBuffer().then(function (b) { return 'z.' + base64url(new Uint8Array(b)); });
+  }
+  var sansDonnees = NEUF + location.search + suite;
+  var o = collecter();
+  if (!o) return location.replace(sansDonnees);
+  emballer(o).then(function (colis) {
+    if (colis.length > LIMITE && o.donnees['ricochet:history']) {
+      // Historique énorme : il reste ici, le reste voyage
+      delete o.donnees['ricochet:history'];
+      return emballer(o);
+    }
+    return colis;
+  }).then(function (colis) {
+    location.replace(colis.length > LIMITE ? sansDonnees : NEUF + '#ceep3-demenagement=' + colis);
+  }).catch(function () { location.replace(sansDonnees); });
+})();
+</script>
+</body>
+</html>

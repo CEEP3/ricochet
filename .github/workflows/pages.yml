@@ -1,11 +1,12 @@
 name: Publication sur GitHub Pages
 
-# Ricochet passe sur le serveur CEEP3 (https://serveur.tail43c9a7.ts.net/ricochet/) : GitHub Pages garde la
-# dernière version publiée (sur Supabase) jusqu'à la bascule, où il ne publiera plus qu'une redirection.
-# Plus de publication automatique à chaque fusion : seulement à la main (Actions → Run workflow).
+# Ricochet est maintenant servi par le serveur CEEP3 (https://serveur.tail43c9a7.ts.net/ricochet/).
+# GitHub Pages ne publie plus qu'une redirection, qui emporte les données enregistrées dans le navigateur.
 on:
+  push:
+    branches: [main]
+    paths: [pages-redirection/**, .github/workflows/pages.yml]
   workflow_dispatch:
-
 permissions:
   contents: read
   pages: write
@@ -23,10 +24,8 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - name: Préparer le site
-        run: mkdir site && cp index.html ricochet.css ricochet.js site/
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: site
+          path: pages-redirection
       - id: deployment
         uses: actions/deploy-pages@v4
