@@ -105,6 +105,11 @@ h1, h2, h3 { font-family: "Space Grotesk", Inter, sans-serif; letter-spacing: -.
 /* jeu */
 .hud { position: sticky; top: calc(52px + env(safe-area-inset-top, 0px)); z-index: 15; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px 20px; padding: 10px max(3vw, 16px); background: var(--bg); border-bottom: 1px solid var(--line); }
 .hud-round { font: 700 13px "Space Grotesk", sans-serif; color: var(--muted); margin-right: 4px; }
+.hud-type, .partie-type { display: inline-block; font: 700 11px "Space Grotesk", sans-serif; letter-spacing: .02em; padding: 2px 8px;
+  border-radius: 999px; margin-right: 4px; background: color-mix(in srgb, var(--accent, #2f6bff) 14%, transparent); color: var(--accent, #2f6bff); }
+.hud-type.amicale, .partie-type.amicale { background: color-mix(in srgb, var(--muted, #888) 18%, transparent); color: var(--muted, #888); }
+.partie-type { font-size: 12px; margin: 4px 0 10px; }
+.route.cachee { font-style: italic; opacity: .75; }
 .hud-stats { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
 .stat { display: flex; flex-direction: column; align-items: center; line-height: 1; min-width: 48px; }
 .stat-v { font: 700 24px "Space Grotesk", sans-serif; font-variant-numeric: tabular-nums; }
