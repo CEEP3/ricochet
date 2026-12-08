@@ -11,7 +11,7 @@ serveur de la maison. Le compte joueur est celui du studio (voir `docs/compte-jo
 | `pb_hooks/ricochet_serveur.js` | Les routes : lecture et écriture dans la base, autour des calculs. |
 | `pb_hooks/ricochet_reprise.js` | La reprise des données exportées de Supabase. |
 | `outils/exporter-supabase.sh` | L'export des données de Supabase, en lecture seule. |
-| `outils/rejouer.js` | Vérification : rejoue les manches exportées et compare avec Supabase. |
+| `outils/rejouer.js` | Vérification de la reprise de Supabase (décembre 2026). Depuis le barème de cote du 8/12/2026, les cotes ne correspondent plus : outil gardé pour mémoire. |
 | `outils/essai-api.mjs` | Essai complet des routes sur un PocketBase d'essai. |
 
 Après une fusion sur `main`, le déployeur du serveur copie `pb_hooks` et `pb_migrations` dans PocketBase et le relance.
@@ -32,7 +32,7 @@ de son salon : `GET /api/collections/ricochet_salons/records?code=ABCD`, ou en d
 ## Vérifier
 
 ```sh
-# Calculs : rejouer les manches exportées de Supabase (aucun écart attendu)
+# Calculs : rejouer les manches exportées de Supabase (ancien barème de cote : écarts attendus depuis le 8/12/2026)
 node serveur/outils/rejouer.js donnees.json
 # Routes : sur un PocketBase d'essai lancé avec ces pb_hooks et pb_migrations (et ceux du dépôt Studio)
 node serveur/outils/essai-api.mjs http://127.0.0.1:18090
