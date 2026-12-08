@@ -53,8 +53,21 @@ ok((await rpc('submit_round', { p: Object.assign({}, manche, { mode: 'turbo' }) 
 ok((await rpc('submit_round', { p: manche })).status === 401, 'manche sans connexion refusée');
 const perdu = await rpc('submit_round', { p: { mode: 'normal', start: 'Paris', target: 'Lune', path: ['Paris'], clicks: 0, elapsed: 5000, won: false } }, ta);
 ok(perdu.status === 200 && perdu.j.rating_delta === -20 && perdu.j.xp === 10, 'manche perdue : -20 de cote, 10 XP');
+// Barème validé le 8/12/2026 : victoire ≥ +2, abandon réduit par l'effort (1 clic par 10 s, jusqu'à −10)
+const coteDe = async (p) => (await rpc('submit_round', { p }, ta)).j.rating_delta;
+const longue = ['Paris', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'Lune'];
+ok(await coteDe({ mode: 'normal', start: 'Paris', target: 'Lune', path: longue, clicks: 11, elapsed: 437000, won: true }) === 2,
+  'victoire laborieuse (1 600 points) : +2 au lieu de −32');
+ok(await coteDe({ mode: 'normal', start: 'Paris', target: 'Lune', path: ['Paris'], clicks: 4, elapsed: 180000, won: false }) === -16,
+  'abandon après 4 clics et 3 min : −16');
+ok(await coteDe({ mode: 'normal', start: 'Paris', target: 'Lune', path: ['Paris'], clicks: 12, elapsed: 423000, won: false }) === -10,
+  'abandon après 12 clics et 7 min : −10 (réduction plafonnée)');
+ok(await coteDe({ mode: 'normal', start: 'Paris', target: 'Lune', path: ['Paris'], clicks: 10, elapsed: 20000, won: false }) === -18,
+  'abandon après 10 clics en 20 s : −18 (cliquer vite ne compte pas)');
+ok(await coteDe({ mode: 'normal', start: 'Paris', target: 'Lune', path: ['Paris'], clicks: 0, elapsed: 900000, won: false }) === -20,
+  'abandon sans clic après 15 min : −20 (attendre ne compte pas)');
 const apres = (await rpc('moi', {}, ta)).j.profile;
-ok(apres.rounds === 2 && apres.wins === 1 && apres.rating === 1004 && apres.streak === 1, `profil mis à jour (cote ${apres.rating})`);
+ok(apres.rounds === 7 && apres.wins === 2 && apres.rating === 942 && apres.streak === 1, `profil mis à jour (cote ${apres.rating})`);
 const q = await rpc('my_quests', {}, ta);
 ok(q.status === 200 && q.j.length === 6, '6 défis en cours');
 
@@ -82,7 +95,7 @@ ok((await rpc('my_friends', {}, ta)).j.length === 0, 'ami retiré');
 
 console.log('Classements');
 const cl = (await rpc('classement')).j;
-ok(cl.some((x) => x.pseudo === A && x.rating === 1004) && !cl.some((x) => x.pseudo === B), 'classement général (seulement ceux qui ont joué)');
+ok(cl.some((x) => x.pseudo === A && x.rating === 942) && !cl.some((x) => x.pseudo === B), 'classement général (seulement ceux qui ont joué)');
 ok(Array.isArray((await rpc('weekly_board')).j) && Array.isArray((await rpc('daily_board')).j), 'classements de la semaine et du jour');
 const daily = { mode: 'daily', start: 'Paris', target: 'Lune', path: ['Paris', 'Lune'], clicks: 1, elapsed: 40000, won: true };
 const d1 = (await rpc('submit_round', { p: daily }, ta)).j; const d2 = (await rpc('submit_round', { p: daily }, ta)).j;

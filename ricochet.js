@@ -905,7 +905,12 @@
     return classee ? '<span class="partie-type" title="Le résultat compte pour ta cote">Partie classée</span>'
       : '<span class="partie-type amicale" title="Le résultat ne change pas ta cote">Partie amicale : ne compte pas pour la cote</span>';
   }
-  function ratingDelta(score, won) { return won ? Math.round((score - 3500) / 60) : -20; }
+  // Même barème que le serveur (coteManche dans serveur/pb_hooks/ricochet_logique.js) :
+  // victoire ≥ +2 ; abandon −20, réduit de 1 par clic (au plus un toutes les 10 s), jusqu'à −10.
+  function ratingDelta(score, won, clicks = 0, elapsed = 0) {
+    if (won) return Math.max(2, Math.sign(score - 3500) * Math.round(Math.abs(score - 3500) / 60));
+    return -20 + Math.min(10, Math.min(clicks, Math.floor(elapsed / 10000)));
+  }
   function liveScore() {
     if (!R) return 0;
     return roundScore({ ...R, won: true, clicks: R.clicks + 1, elapsed: elapsed() });
@@ -917,6 +922,7 @@
 
   async function startGame(mode, pairsPromise, extra = {}) {
     showScreen('game');
+    $('#hud-type').hidden = true;
     setLoading(true, 'Préparation de la partie…');
     $('#article').innerHTML = '';
     $('#target-card').innerHTML = '';
@@ -1116,7 +1122,7 @@
     if (!R || R.done) return;
     openModal(`
       <h2>Abandonner ?</h2>
-      <p class="sub">${G.pairs.length > 1 ? 'La manche vaut 0 point. Tu pourras continuer les manches suivantes.' : (G.classee === false ? 'La partie vaut 0 point. Partie amicale : ta cote ne change pas.' : 'La partie vaut 0 point et ta cote baisse un peu.')}</p>
+      <p class="sub">${G.pairs.length > 1 ? 'La manche vaut 0 point. Tu pourras continuer les manches suivantes.' : (G.classee === false ? 'La partie vaut 0 point. Partie amicale : ta cote ne change pas.' : `La partie vaut 0 point et ta cote baisse de ${-ratingDelta(0, false, R.clicks, elapsed())} (moins si tu as beaucoup cherché).`)}</p>
       <div class="modal-actions">
         <button class="btn btn-accent" id="q-yes" type="button">Abandonner la manche</button>
         <button class="btn btn-light" id="q-no" type="button">Continuer à chercher</button>
@@ -1175,6 +1181,7 @@
       <div class="modal-actions">
         <button class="btn btn-primary" id="r-next" type="button">${last ? 'Voir le résultat' : 'Manche suivante'}</button>
         <button class="btn btn-light" id="r-view" type="button">Revoir la page</button>
+        ${last ? '<button class="btn btn-light" id="r-menu" type="button">Menu principal</button>' : ''}
       </div>`);
     requestAnimationFrame(() => requestAnimationFrame(() => { const bar = document.querySelector('.score-bar i'); if (bar) bar.style.width = pct + '%'; }));
     fillGains('#gains', res.submit);
@@ -1182,6 +1189,7 @@
       closeModal();
       if (last) endGame(); else { G.idx++; startRound(); }
     });
+    if (last) $('#r-menu').addEventListener('click', () => { closeModal(); endGame(); closeModal(); showScreen('home'); });
     $('#r-view').addEventListener('click', () => {
       closeModal();
       toast('La manche est terminée. Clique sur « Abandonner » pour continuer.');
@@ -1200,11 +1208,11 @@
     const max = G.results.length * MAX_ROUND;
     const won = G.results.filter((r) => r.won).length;
 
-    // Cote : chaque manche rapporte (score - 2500) / 100, une manche perdue coûte 15.
+    // Cote : voir ratingDelta (même barème que le serveur).
     const p = profile(G.player);
     const before = p.rating;
     let delta = 0;
-    for (const r of G.results) delta += ratingDelta(r.score, r.won);
+    for (const r of G.results) delta += ratingDelta(r.score, r.won, r.clicks, r.elapsed);
     const dailyAlready = G.mode === 'daily' && store.get('daily:' + todayKey(), null);
     if (dailyAlready) delta = 0; // seule la première tentative du jour compte
     const amicale = G.classee === false || MODES_AMICAUX.includes(G.mode);
@@ -1246,6 +1254,7 @@
       <div class="modal-actions">
         <button class="btn btn-accent" id="e-challenge" type="button">Défier un ami</button>
         <button class="btn btn-light" id="e-share" type="button">Copier le résultat</button>
+        <button class="btn btn-light" id="e-menu" type="button">Menu principal</button>
         <button class="btn btn-primary" id="e-again" type="button">Rejouer</button>
       </div>`);
     requestAnimationFrame(() => requestAnimationFrame(() => { const bar = document.querySelector('.score-bar i'); if (bar) bar.style.width = (total / max) * 100 + '%'; }));
@@ -1273,6 +1282,7 @@
       $('#ch-url').addEventListener('focus', (e) => e.target.select());
       $('#ch-ok').addEventListener('click', () => { closeModal(); showScreen('home'); });
     });
+    $('#e-menu').addEventListener('click', () => { closeModal(); showScreen('home'); });
     $('#e-again').addEventListener('click', () => {
       closeModal();
       if (game.mode === 'daily' || game.mode === 'custom' || game.mode === 'challenge') replaySame(game);
@@ -1998,7 +2008,7 @@
       trySubmitMulti();
     }
     const p = profile(G ? G.player : getName());
-    const delta = modeReel({ multi: true }) === 'multi-custom' ? 0 : ratingDelta(res.score, res.won); // parcours choisi : amicale
+    const delta = modeReel({ multi: true }) === 'multi-custom' ? 0 : ratingDelta(res.score, res.won, res.clicks, res.elapsed); // parcours choisi : amicale
     p.rating = Math.max(0, p.rating + delta);
     p.peak = Math.max(p.peak || 1000, p.rating);
     p.games++; p.rounds++; p.wins += res.won ? 1 : 0; p.totalScore += res.score;

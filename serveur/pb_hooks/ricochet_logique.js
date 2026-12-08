@@ -94,6 +94,16 @@ function profilNeuf() {
     best_streak: 0, last_win_day: '', badges: [], equipped: {} };
 }
 
+// ---------- Cote d'une manche classée ----------
+// Victoire : (score − 3500) ÷ 60, mais jamais moins de +2 (une victoire ne fait jamais perdre de points).
+// Abandon : −20, moins 1 point par « effort » (un clic, au plus un toutes les 10 s), 10 points de réduction au plus.
+// Barème validé le 8/12/2026 (proposition « Ricochet : cote plus juste… » du dépôt Studio). Même calcul dans ricochet.js.
+function coteManche(score, gagne, clics, ms) {
+  if (gagne) return Math.max(2, arrondiNumeric((score - 3500) / 60));
+  const effort = Math.min(clics, Math.floor(ms / 10000));
+  return -20 + Math.min(10, effort);
+}
+
 // ---------- submit_round ----------
 // ctx = { prof, manches (du joueur, depuis le lundi au moins, avant cette manche), nbDerniereHeure,
 //         nbDailyGagnees, nbSansRetour (avant cette manche, depuis toujours), reclames (clés « quest_key|période »),
@@ -145,7 +155,7 @@ function soumettreManche(p, ctx) {
   } else {
     xp = gagne ? div(score, 10) : 10;
     liens = gagne ? Math.min(50, div(score, 100)) : 0;
-    delta = gagne ? arrondiNumeric((score - 3500) / 60) : -20;
+    delta = coteManche(score, gagne, clics, ms);
     if (mode === 'daily' && ctx.manches.some((r) => r.mode === 'daily' && r.day === aujourdhui)) {
       delta = 0; liens = 0; xp = div(xp, 5); // seule la première tentative du jour compte
     }
@@ -242,5 +252,5 @@ const pointsSemaine = (manches, semaine) => manches
 
 module.exports = {
   ErreurJeu, PSEUDO_RE, PERSO, EMPLACEMENTS, jourParis, lundi, ajouterJours, niveau, defisActifs, progression,
-  profilNeuf, soumettreManche, acheter, equiper, debloque, pointsSemaine, arrondiPair, arrondiNumeric,
+  profilNeuf, soumettreManche, coteManche, acheter, equiper, debloque, pointsSemaine, arrondiPair, arrondiNumeric,
 };
