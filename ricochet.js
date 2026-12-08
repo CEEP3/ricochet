@@ -50,10 +50,11 @@
   // Comptes, progression et multijoueur : PocketBase, sur le serveur de la maison (voir serveur/README.md).
   // Chemin relatif : depuis /ricochet/ c'est /pb/api (le PocketBase des joueurs) ; une préversion privée
   // (/preview/ricochet/<n>/) utilise son propre PocketBase d'essai, à /preview/ricochet/pb/api.
-  // Sur Cloudflare Pages (….pages.dev), le jeu est servi ailleurs que le serveur : il appelle alors PocketBase à
-  // l'adresse complète du serveur (PocketBase accepte les appels d'autres sites).
+  // Servi par Cloudflare (….workers.dev, ….pages.dev), le jeu est ailleurs que sur le serveur : il appelle alors
+  // PocketBase à l'adresse complète du serveur (PocketBase accepte les appels d'autres sites).
   const SERVEUR = 'https://serveur.tail43c9a7.ts.net';
-  const PB = location.hostname.endsWith('.pages.dev') ? SERVEUR + '/pb/api' : new URL('../pb/api', location.href).pathname;
+  const CHEZ_CLOUDFLARE = /\.(workers|pages)\.dev$/.test(location.hostname);
+  const PB = CHEZ_CLOUDFLARE ? SERVEUR + '/pb/api' : new URL('../pb/api', location.href).pathname;
   // Le serveur des comptes s'éteint la nuit pour économiser l'électricité (réglage du panneau du serveur).
   const NUIT = 'de 3 h à 12 h 30';
 
