@@ -506,3 +506,12 @@ h1, h2, h3 { font-family: "Space Grotesk", Inter, sans-serif; letter-spacing: -.
 .btn-mini { border: 1px solid var(--line); background: var(--bg); border-radius: 9px; padding: 6px 12px; font-weight: 600; font-size: 14px; color: var(--muted); }
 .btn-mini:hover { color: #c4321a; border-color: #c4321a; }
 .friends-panel .input-row .btn { width: auto; margin-top: 0; }
+
+/* Licence de Wikipédia sous l'article, pied de page et message du serveur endormi */
+.art-source { margin: 10px 4px 0; font-size: 13px; color: var(--muted); }
+.art-source a, .site-foot a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.site-foot { margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 14px; color: var(--muted); }
+.site-foot p { margin: 0 0 10px; max-width: 75ch; }
+.foot-links { display: flex; flex-wrap: wrap; gap: 6px 20px; }
+.foot-links a { display: inline-block; padding: 6px 0; }
+.server-note { margin: 0 0 16px; padding: 12px 16px; border-radius: 12px; background: color-mix(in srgb, var(--gold) 18%, var(--bg)); border: 1px solid color-mix(in srgb, var(--gold) 55%, var(--bg)); color: var(--ink); }

@@ -42,6 +42,7 @@
     </div>
 
     <div class="band">
+      <p class="server-note" id="server-note" role="status" hidden></p>
       <div class="challenge-banner" id="challenge-banner" hidden>
         <div>
           <strong id="cb-title">Un ami te défie</strong>
@@ -122,6 +123,15 @@
           <li><b>Progression.</b> Avec un compte, chaque manche rapporte de l'XP et des Liens, à dépenser en cosmétiques dans la boutique. Défis du jour et de la semaine, badges et séries de jours en bonus. Les parcours choisis à la main rapportent un peu d'XP, mais ni Liens ni cote.</li>
         </ul>
       </div>
+      <footer class="site-foot">
+        <p>Les articles viennent de <a href="https://fr.wikipedia.org" target="_blank" rel="noopener">Wikipédia en français</a>, sous licence <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.fr" target="_blank" rel="noopener">CC BY-SA 4.0</a>. Ricochet est un jeu indépendant, gratuit et sans publicité, sans lien avec la Wikimedia Foundation.</p>
+        <nav class="foot-links" aria-label="Informations">
+          <a href="infos.html#mentions">Mentions légales</a>
+          <a href="infos.html#confidentialite">Confidentialité</a>
+          <a href="infos.html#conditions">Conditions d'utilisation</a>
+          <span id="don-wrap" hidden><a id="don-link" href="#" target="_blank" rel="noopener">Soutenir Ricochet</a></span>
+        </nav>
+      </footer>
     </div>
   </section>
 
@@ -148,6 +158,7 @@
       <div class="paper-wrap">
         <div class="loader" id="loader" hidden><span></span>Chargement de l'article…</div>
         <article class="paper" id="article"></article>
+        <p class="art-source" id="art-source" hidden></p>
       </div>
       <aside class="side" id="side">
         <div class="target-card" id="target-card"></div>
