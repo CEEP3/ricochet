@@ -48,8 +48,9 @@
   const API = WIKI + '/w/api.php';
   const MAX_ROUND = 5000;
   // Comptes, progression et multijoueur : PocketBase, sur le serveur de la maison (voir serveur/README.md).
-  // Il est servi à la racine du serveur, pour le jeu (/ricochet/) comme pour ses préversions.
-  const PB = '/pb/api';
+  // Chemin relatif : depuis /ricochet/ c'est /pb/api (le PocketBase des joueurs) ; une préversion privée
+  // (/preview/ricochet/<n>/) utilise son propre PocketBase d'essai, à /preview/ricochet/pb/api.
+  const PB = new URL('../pb/api', location.href).pathname;
 
   // Articles connus servant aux tirages "faciles", aux cibles et au défi du jour.
   const POOL = [
