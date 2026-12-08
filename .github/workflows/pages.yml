@@ -1,8 +1,9 @@
 name: Publication sur GitHub Pages
 
+# Ricochet passe sur le serveur CEEP3 (https://serveur.tail43c9a7.ts.net/ricochet/) : GitHub Pages garde la
+# dernière version publiée (sur Supabase) jusqu'à la bascule, où il ne publiera plus qu'une redirection.
+# Plus de publication automatique à chaque fusion : seulement à la main (Actions → Run workflow).
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:

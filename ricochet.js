@@ -1,13 +1,56 @@
 /* Ricochet : relier deux pages Wikipédia en un minimum de clics. */
+
+// Déménagement depuis ceep3.github.io/ricochet/ vers le serveur CEEP3 (/ricochet/).
+// La page de redirection de l'ancienne adresse apporte les données de Ricochet enregistrées dans le navigateur
+// (historique, profils locaux, pseudo, réglages ; jamais la session) dans la fin de l'adresse
+// (#ceep3-demenagement=j.… ou z.… compressé) : le navigateur ne l'envoie à aucun serveur.
+// Rangées une seule fois par appareil, AVANT que le jeu ne les lise ; un lien de défi éventuel (o.suite) est rendu.
+(() => {
+  const h = location.hash;
+  const m = /^#ceep3-demenagement=([jz])\.([A-Za-z0-9_-]+)$/.exec(h);
+  if (!m) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  const MARQUE = 'ceep3-demenagement:ricochet';
+  const ranger = (o) => {
+    if (!o || o.app !== 'ricochet' || !o.donnees || typeof o.donnees !== 'object') return;
+    const dejaJoue = Object.keys(localStorage).some((k) => k === 'ricochet:history' || k === 'ricochet:profiles');
+    if (!dejaJoue || confirm('Tes parties de l’ancienne adresse (ceep3.github.io) sont arrivées. Remplacer celles déjà commencées ici ?')) {
+      for (const [k, v] of Object.entries(o.donnees)) {
+        if (/^ricochet:/.test(k) && k !== 'ricochet:session' && typeof v === 'string') localStorage.setItem(k, v);
+      }
+    }
+    localStorage.setItem(MARQUE, '1');
+  };
+  try {
+    if (localStorage.getItem(MARQUE)) return;
+    const b = atob(m[2].replace(/-/g, '+').replace(/_/g, '/'));
+    const octets = Uint8Array.from(b, (c) => c.charCodeAt(0));
+    if (m[1] === 'j') {
+      const o = JSON.parse(new TextDecoder().decode(octets));
+      ranger(o);
+      if (o && typeof o.suite === 'string' && o.suite.startsWith('#')) history.replaceState(null, '', location.pathname + location.search + o.suite);
+      return;
+    }
+    // Compressé : on décompresse, on range, puis on recharge la page pour que le jeu lise les données.
+    window.__ricochetAttente = true;
+    new Response(new Blob([octets]).stream().pipeThrough(new DecompressionStream('gzip'))).text()
+      .then((t) => { const o = JSON.parse(t); ranger(o); const suite = o && typeof o.suite === 'string' && o.suite.startsWith('#') ? o.suite : ''; location.replace(location.pathname + location.search + suite); })
+      .catch(() => { location.reload(); });
+  } catch { /* colis abîmé ou stockage interdit : on garde ce qui est là */ }
+})();
+
 (() => {
   'use strict';
+  if (window.__ricochetAttente) return; // données en cours de déménagement : la page va se recharger
 
   // ---------- Configuration ----------
   const WIKI = 'https://fr.wikipedia.org';
   const API = WIKI + '/w/api.php';
   const MAX_ROUND = 5000;
-  const SUPABASE_URL = 'https://dyrmbcckbwqzycmqgwuf.supabase.co';
-  const SUPABASE_KEY = 'sb_publishable_MocVokSgC4FXklYDqzKXWA_1RdV79XT'; // clé publique, faite pour être dans le site
+  // Comptes, progression et multijoueur : PocketBase, sur le serveur de la maison (voir serveur/README.md).
+  // Chemin relatif : depuis /ricochet/ c'est /pb/api (le PocketBase des joueurs) ; une préversion privée
+  // (/preview/ricochet/<n>/) utilise son propre PocketBase d'essai, à /preview/ricochet/pb/api.
+  const PB = new URL('../pb/api', location.href).pathname;
 
   // Articles connus servant aux tirages "faciles", aux cibles et au défi du jour.
   const POOL = [
@@ -232,13 +275,16 @@
   function requireName(fn) { if (loggedIn() || getName()) fn(); else accountModal('signup', fn); }
 
   // ---------- Comptes (pseudo + mot de passe) et progression ----------
-  // Pas d'e-mail : le serveur de comptes en exige une, on fabrique donc une adresse fictive à partir du pseudo.
-  // Aucun message n'est jamais envoyé (la confirmation par e-mail est désactivée dans Supabase).
+  // Le compte est celui du studio (pseudo + mot de passe, sans e-mail), commun à tous ses jeux.
   // Tous les gains (XP, Liens, cote, défis, badges, achats) sont calculés par le serveur.
-  const AUTH_URL = SUPABASE_URL + '/auth/v1';
-  const MAIL_DOMAIN = 'joueurs.ricochet.invalid';
+  const REFRESH_MS = 24 * 3600 * 1000; // le jeton (30 jours) est prolongé une fois par jour de jeu
   const PSEUDO_RE = /^[A-Za-z0-9_-]{3,20}$/;
   const ACC = { session: store.get('session', null), me: null, owned: new Set(), shop: null, quests: null, refreshing: null };
+  // Ancienne session (Supabase, avant le déménagement) : il faut se reconnecter une fois.
+  if (ACC.session && !ACC.session.token) {
+    ACC.session = null; store.set('session', null);
+    setTimeout(() => toast('Ricochet a déménagé : reconnecte-toi avec ton pseudo et ton mot de passe habituels.'), 800);
+  }
   const loggedIn = () => !!(ACC.session && ACC.me);
   const levelOf = (xp) => Math.max(1, Math.floor((1 + Math.sqrt(1 + (Number(xp) || 0) / 62.5)) / 2));
   const xpFor = (l) => 250 * l * (l - 1);
@@ -277,57 +323,28 @@
   const coinsHtml = (n) => `<span class="coins">${ICON.link}${fmtNum(n)}</span>`;
 
   function serverMessage(j, status) {
-    const m = String((j && (j.msg || j.message || j.error_description || j.error)) || '');
-    const code = String((j && (j.error_code || j.code)) || '');
-    if (/invalid.?login|invalid_credentials|invalid_grant/i.test(m + ' ' + code)) return 'Pseudo ou mot de passe incorrect.';
-    if (/already|exists|database error saving/i.test(m) || code === 'user_already_exists') return 'Ce pseudo est déjà pris.';
-    if (/password/i.test(m) && /(least|short|weak|characters)/i.test(m)) return 'Mot de passe trop court : 6 caractères minimum.';
-    if (status === 429 || /rate.?limit/i.test(m + code)) return 'Trop de tentatives : réessaie dans quelques minutes.';
-    if (/not.?confirmed/i.test(m + code)) return 'Le serveur demande encore une confirmation par e-mail : il faut la désactiver dans Supabase.';
-    if (/signups? not allowed|signup_disabled/i.test(m + code)) return 'Les inscriptions sont fermées sur le serveur.';
-    if (/PGRST20[25]|42P01|42883|does not exist|could not find/i.test(code + ' ' + m)) return 'Les comptes ne sont pas encore installés sur le serveur.';
-    if (/JWT|jwt/.test(m)) return 'Ta session a expiré : reconnecte-toi.';
-    return m || 'Erreur du serveur (' + status + ').';
+    const m = String((j && j.message) || '');
+    const data = (j && j.data) || {};
+    const code = (f) => String((data[f] && data[f].code) || '');
+    if (code('pseudo') === 'validation_not_unique') return 'Ce pseudo est déjà pris.';
+    if (code('pseudo')) return 'Pseudo : 3 à 20 caractères, lettres sans accent, chiffres, - ou _.';
+    if (code('password')) return 'Mot de passe trop court : 6 caractères minimum.';
+    if (status === 429) return 'Trop de tentatives : réessaie dans quelques minutes.';
+    if (/failed to authenticate/i.test(m)) return 'Pseudo ou mot de passe incorrect.';
+    if (status === 401) return m && !/^[A-Za-z ,.']+$/.test(m) ? m : 'Ta session a expiré : reconnecte-toi.';
+    if (status === 404 && /requested resource|not found/i.test(m)) return 'Les comptes ne sont pas encore installés sur le serveur.';
+    if (status >= 500 || !m) return 'Erreur du serveur (' + status + ').';
+    return m;
   }
 
-  async function authReq(path, body) {
-    let r;
-    try {
-      r = await fetch(AUTH_URL + path, { method: 'POST', headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    } catch { throw new Error('Serveur injoignable : vérifie ta connexion.'); }
-    const j = await r.json().catch(() => null);
-    if (!r.ok) { const e = new Error(serverMessage(j, r.status)); e.status = r.status; throw e; }
-    return j;
-  }
-
-  function saveSession(j) {
-    ACC.session = { access: j.access_token, refresh: j.refresh_token, exp: Date.now() + ((Number(j.expires_in) || 3600) - 120) * 1000, uid: j.user && j.user.id };
-    store.set('session', ACC.session);
-  }
-
-  async function accessToken() {
-    if (!ACC.session) return null;
-    if (Date.now() < ACC.session.exp) return ACC.session.access;
-    // Un autre onglet a peut-être déjà renouvelé la session.
-    const fresh = store.get('session', null);
-    if (fresh && fresh.uid === ACC.session.uid && Date.now() < fresh.exp) { ACC.session = fresh; return fresh.access; }
-    if (!ACC.refreshing) {
-      ACC.refreshing = authReq('/token?grant_type=refresh_token', { refresh_token: ACC.session.refresh })
-        .then((j) => { saveSession(j); return ACC.session.access; })
-        .catch((e) => { if (e.status >= 400 && e.status < 500) dropSession('Ta session a expiré : reconnecte-toi.'); throw e; })
-        .finally(() => { ACC.refreshing = null; });
-    }
-    return ACC.refreshing;
-  }
-
-  async function db(path, { method = 'GET', body, auth = true } = {}) {
-    const headers = { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' };
-    if (auth && ACC.session) { const t = await accessToken(); if (t) headers.Authorization = 'Bearer ' + t; }
+  async function pbReq(path, { method = 'POST', body, token } = {}) {
+    const headers = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = token;
     const ctl = new AbortController();
     const to = setTimeout(() => ctl.abort(), 12000);
     let r;
     try {
-      r = await fetch(SUPABASE_URL + '/rest/v1/' + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal });
+      r = await fetch(PB + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal });
     } catch { throw new Error('Serveur injoignable : vérifie ta connexion.'); } finally { clearTimeout(to); }
     const txt = await r.text();
     let j = null;
@@ -335,9 +352,37 @@
     if (!r.ok) { const e = new Error(serverMessage(j, r.status)); e.status = r.status; throw e; }
     return j;
   }
-  const rpc = (fn, args = {}, auth = true) => db('rpc/' + fn, { method: 'POST', body: args, auth });
 
-  const mailOf = (pseudo) => pseudo.trim().toLowerCase() + '@' + MAIL_DOMAIN;
+  function saveSession(j) {
+    ACC.session = { token: j.token, uid: j.record && j.record.id, refreshAt: Date.now() + REFRESH_MS };
+    store.set('session', ACC.session);
+  }
+
+  async function accessToken() {
+    if (!ACC.session) return null;
+    if (Date.now() < ACC.session.refreshAt) return ACC.session.token;
+    // Un autre onglet a peut-être déjà prolongé la session.
+    const fresh = store.get('session', null);
+    if (fresh && fresh.uid === ACC.session.uid && Date.now() < fresh.refreshAt) { ACC.session = fresh; return fresh.token; }
+    if (!ACC.refreshing) {
+      ACC.refreshing = pbReq('/collections/users/auth-refresh', { token: ACC.session.token })
+        .then((j) => { saveSession(j); return ACC.session.token; })
+        .catch((e) => { if (e.status === 401 || e.status === 403 || e.status === 404) dropSession('Ta session a expiré : reconnecte-toi.'); throw e; })
+        .finally(() => { ACC.refreshing = null; });
+    }
+    return ACC.refreshing;
+  }
+
+  // Les fonctions du jeu sur le serveur : POST /api/ricochet/<fonction> (mêmes noms qu'avant)
+  async function rpc(fn, args = {}, auth = true) {
+    const token = auth && ACC.session ? await accessToken() : null;
+    try {
+      return await pbReq('/ricochet/' + fn, { body: args, token });
+    } catch (e) {
+      if (e.status === 401 && token) dropSession('Ta session a expiré : reconnecte-toi.');
+      throw e;
+    }
+  }
 
   async function signUp(pseudo, pass) {
     pseudo = pseudo.trim();
@@ -345,25 +390,18 @@
     if (pass.length < 6) throw new Error('Mot de passe trop court : 6 caractères minimum.');
     const free = await rpc('pseudo_available', { p: pseudo }, false);
     if (!free) throw new Error('Ce pseudo est déjà pris.');
-    const j = await authReq('/signup', { email: mailOf(pseudo), password: pass, data: { pseudo } });
-    if (!j || !j.access_token) throw new Error('Le serveur demande une confirmation par e-mail : il faut la désactiver dans Supabase.');
-    saveSession(j);
-    await loadMe();
+    await pbReq('/collections/users/records', { body: { pseudo, password: pass, passwordConfirm: pass } });
+    await logIn(pseudo, pass);
   }
 
   async function logIn(pseudo, pass) {
     pseudo = pseudo.trim();
     if (!pseudo || !pass) throw new Error('Entre ton pseudo et ton mot de passe.');
-    const j = await authReq('/token?grant_type=password', { email: mailOf(pseudo), password: pass });
-    saveSession(j);
+    saveSession(await pbReq('/collections/users/auth-with-password', { body: { identity: pseudo, password: pass } }));
     await loadMe();
   }
 
-  function logOut() {
-    const t = ACC.session && ACC.session.access;
-    if (t) fetch(AUTH_URL + '/logout', { method: 'POST', headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + t } }).catch(() => {});
-    dropSession();
-  }
+  function logOut() { dropSession(); }
 
   function dropSession(msg) {
     const was = !!ACC.session;
@@ -375,20 +413,17 @@
   }
 
   async function loadMe() {
-    const uid = ACC.session && ACC.session.uid;
-    if (!uid) return null;
-    const [rows, owned] = await Promise.all([
-      db('profiles?id=eq.' + encodeURIComponent(uid) + '&select=*'),
-      db('owned_items?select=item_id'),
-    ]);
-    if (!rows || !rows.length) { dropSession('Compte introuvable.'); return null; }
-    ACC.me = rows[0];
-    ACC.owned = new Set((owned || []).map((x) => x.item_id));
+    if (!ACC.session) return null;
+    let r;
+    try { r = await rpc('moi'); } catch (e) { if (e.status === 401) return null; throw e; }
+    if (!r || !r.profile) { dropSession('Compte introuvable.'); return null; }
+    ACC.me = r.profile;
+    ACC.owned = new Set(r.owned || []);
     applyCosmetics(); renderPlayerChip(); renderMeStrip();
     return ACC.me;
   }
   async function loadShop() {
-    if (!ACC.shop) ACC.shop = await db('shop_items?select=*&order=sort.asc', { auth: false });
+    if (!ACC.shop) ACC.shop = await rpc('boutique', {}, false);
     return ACC.shop;
   }
   async function loadQuests() {
@@ -1362,7 +1397,7 @@
     };
     if (boardTab === 'world') {
       online(6, '<tr><th>#</th><th>Joueur</th><th>Rang</th><th class="num">Niveau</th><th class="num">Cote</th><th class="num">Moy./manche</th></tr>',
-        () => db('profiles?select=pseudo,rating,xp,rounds,total_score,equipped&rounds=gt.0&order=rating.desc,xp.desc&limit=100', { auth: false }),
+        () => rpc('classement', {}, false),
         (x, i) => { const tt = tierOf(x.rating); return `<tr class="${isMe(x) ? 'me' : ''}"><td class="pos">${i + 1}</td><td>${nameHtml(x.pseudo, x.equipped)}</td><td><span class="tier-badge"><i style="background:${tt.color}"></i>${tt.name}</span></td><td class="num">${levelOf(x.xp)}</td><td class="num"><b>${x.rating}</b></td><td class="num">${x.rounds ? fmtNum(x.total_score / x.rounds) : '–'}</td></tr>`; },
         'Personne n\'est encore classé. Crée un compte et joue une manche !');
     } else if (boardTab === 'friends') {
@@ -1480,7 +1515,7 @@
   window.addEventListener('beforeunload', (e) => { if (R && !R.done) { e.preventDefault(); e.returnValue = ''; } });
   window.addEventListener('hashchange', () => { readChallenge(); readRoomHash(); });
 
-  // ---------- Multijoueur : salons via la base Supabase ----------
+  // ---------- Multijoueur : salons via le serveur de la maison (PocketBase) ----------
   // Un canal par salon. L'hôte détient l'état et le diffuse ; chaque joueur envoie sa progression.
   // Chacun signale sa présence toutes les 5 s ; un joueur qui recharge la page retrouve sa place.
   const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -1501,31 +1536,31 @@
   function later(fn, ms) { const id = setTimeout(fn, ms); MP.timers.push(id); return id; }
   function every(fn, ms) { const id = setInterval(fn, ms); MP.timers.push(id); return id; }
 
-  // Transport : une table de messages dans la base Supabase, lue toutes les secondes.
-  // Uniquement des requêtes web classiques : ça passe partout (pas de WebSocket).
-  const MSG_URL = SUPABASE_URL + '/rest/v1/ricochet_messages';
-  const POLL_MS = 900;
+  // Transport : la collection ricochet_salons de PocketBase, sur le serveur de la maison. Les messages arrivent
+  // en direct (temps réel de PocketBase) ; une lecture régulière reste en secours si le direct est coupé.
+  const MSG_URL = PB + '/collections/ricochet_salons/records';
+  const POLL_MS = 900;        // sans le direct
+  const POLL_LIVE_MS = 4000;  // avec le direct : simple filet de sécurité
   const PING_MS = 5000;
   const PRESENCE_MS = 16000;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const pbDate = (ms) => new Date(ms).toISOString().replace('T', ' ');
 
-  async function sbFetch(query, opts = {}) {
+  async function pbList(code, filter, sort, perPage) {
+    const q = new URLSearchParams({ code, sort, perPage: String(perPage), skipTotal: '1' });
+    if (filter) q.set('filter', filter);
     const ctl = new AbortController();
     const to = setTimeout(() => ctl.abort(), 10000);
     try {
-      const r = await fetch(MSG_URL + query, {
-        ...opts, signal: ctl.signal,
-        headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json', ...(opts.method === 'POST' ? { Prefer: 'return=minimal' } : {}) },
-      });
-      if (!r.ok) {
-        const txt = await r.text().catch(() => '');
-        const err = new Error('HTTP ' + r.status); err.status = r.status; err.body = txt; throw err;
-      }
-      return opts.method === 'POST' ? null : r.json();
+      const r = await fetch(MSG_URL + '?' + q, { signal: ctl.signal });
+      if (!r.ok) { const err = new Error('HTTP ' + r.status); err.status = r.status; err.body = await r.text().catch(() => ''); throw err; }
+      return (await r.json()).items || [];
     } finally { clearTimeout(to); }
   }
-
-  function loadSupabase() { return Promise.resolve(); }
+  async function pbSend(body) {
+    const r = await fetch(MSG_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!r.ok) { const err = new Error('HTTP ' + r.status); err.status = r.status; throw err; }
+  }
 
   function presenceList() {
     const ch = MP.channel; const out = [];
@@ -1535,55 +1570,89 @@
     return out;
   }
 
+  // Un message reçu (par le direct ou par la lecture régulière), traité une seule fois
+  function receive(ch, r) {
+    if (!ch.alive || MP.channel !== ch || ch.got.has(r.id)) return;
+    ch.got.set(r.id, r.created);
+    if (r.created > ch.since) ch.since = r.created;
+    if (ch.got.size > 3000) for (const [id, c] of ch.got) if (c < ch.since && ch.got.size > 1500) ch.got.delete(id);
+    const d = r.payload || {};
+    ch.seen.set(r.sender, { at: Date.now(), host: !!d.h });
+    if (r.sender === MP.myId || d.t === 'ping') return; // nos propres messages sont déjà traités
+    route({ ...d, from: r.sender });
+  }
+
+  // Temps réel : flux d'événements de PocketBase, abonné aux seuls messages du salon
+  function connectLive(ch) {
+    if (typeof EventSource === 'undefined') return;
+    const es = new EventSource(PB + '/realtime');
+    ch.es = es;
+    // PocketBase nomme les événements d'après l'abonnement complet (options comprises)
+    const topic = 'ricochet_salons?options=' + encodeURIComponent(JSON.stringify({ query: { code: ch.code } }));
+    es.addEventListener('PB_CONNECT', (ev) => {
+      const clientId = JSON.parse(ev.data).clientId;
+      fetch(PB + '/realtime', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clientId, subscriptions: [topic] }) })
+        .then((r) => { ch.live = r.ok; if (r.ok) catchUp(ch); }).catch(() => { ch.live = false; });
+    });
+    es.addEventListener(topic, (ev) => {
+      const d = JSON.parse(ev.data);
+      if (d.action === 'create' && d.record) { receive(ch, d.record); onPresence(); }
+    });
+    es.onerror = () => { ch.live = false; }; // le navigateur se reconnecte tout seul ; la lecture régulière prend le relais
+  }
+
   // Ouvre le "canal" du salon ; onReady est appelé une fois la lecture en place.
   async function openChannel(code, onReady) {
-    const ch = { code, lastId: 0, seen: new Map(), alive: true, fails: 0, queue: Promise.resolve() };
+    const ch = { code, since: '', got: new Map(), seen: new Map(), alive: true, live: false, es: null, fails: 0, queue: Promise.resolve() };
     MP.channel = ch;
     ch.seen.set(MP.myId, { at: Date.now(), host: MP.role === 'host' });
     try {
-      const since = new Date(Date.now() - PRESENCE_MS).toISOString();
-      const [last, recent] = await Promise.all([
-        sbFetch(`?code=eq.${code}&select=id&order=id.desc&limit=1`),
-        sbFetch(`?code=eq.${code}&created_at=gt.${encodeURIComponent(since)}&select=sender,payload&order=id.desc&limit=100`),
-      ]);
+      const recent = await pbList(code, `created>='${pbDate(Date.now() - PRESENCE_MS)}'`, '-created', 100);
+      const last = recent.length ? recent : await pbList(code, '', '-created', 1);
       if (MP.channel !== ch) return;
-      ch.lastId = (last[0] && last[0].id) || 0;
+      // Les messages déjà présents ne sont pas rejoués : ils servent seulement à savoir qui est là.
+      for (const r of last) { ch.got.set(r.id, r.created); if (r.created > ch.since) ch.since = r.created; }
       for (const r of recent) if (r.sender !== MP.myId && !ch.seen.has(r.sender)) ch.seen.set(r.sender, { at: Date.now(), host: !!(r.payload && r.payload.h) });
     } catch (e) {
       if (MP.channel !== ch) return;
-      toast(e.status === 404 || /ricochet_messages/.test(e.body || '')
-        ? 'Le multijoueur n\'est pas encore installé dans Supabase (table manquante).'
+      toast(e.status === 404
+        ? 'Le multijoueur n\'est pas encore installé sur le serveur.'
         : 'Le serveur multijoueur ne répond pas. Réessaie dans un instant.', true);
       leaveRoom(); showScreen('home');
       return;
     }
+    connectLive(ch);
     poll(ch);
     every(() => { if (MP.channel === ch) broadcastMsg({ t: 'ping' }); }, PING_MS);
     broadcastMsg({ t: 'ping' });
     onReady();
   }
 
+  // Lecture des messages arrivés depuis le dernier reçu (au branchement du direct, rien ne doit se perdre)
+  async function catchUp(ch) {
+    try {
+      const rows = await pbList(ch.code, ch.since ? `created>='${ch.since}'` : '', 'created', 200);
+      for (const r of rows) receive(ch, r);
+      onPresence();
+    } catch { /* la lecture régulière rattrapera */ }
+  }
+
   async function poll(ch) {
     while (ch.alive && MP.channel === ch) {
       try {
-        const rows = await sbFetch(`?code=eq.${ch.code}&id=gt.${ch.lastId}&select=id,sender,payload&order=id.asc&limit=200`);
+        const rows = await pbList(ch.code, ch.since ? `created>='${ch.since}'` : '', 'created', 200);
         if (!ch.alive || MP.channel !== ch) return;
         if (ch.fails >= 3) toast('Reconnecté au salon.');
         ch.fails = 0;
-        for (const r of rows) {
-          ch.lastId = Math.max(ch.lastId, r.id);
-          const d = r.payload || {};
-          ch.seen.set(r.sender, { at: Date.now(), host: !!d.h });
-          if (r.sender === MP.myId || d.t === 'ping') continue; // nos propres messages sont déjà traités
-          route({ ...d, from: r.sender });
-        }
+        for (const r of rows) receive(ch, r);
         onPresence();
       } catch {
         ch.fails++;
         if (ch.fails === 3) toast('Connexion perdue, reconnexion…', true);
       }
-      await sleep(ch.fails ? Math.min(5000, POLL_MS * (1 + ch.fails)) : POLL_MS);
+      await sleep(ch.fails ? Math.min(5000, POLL_MS * (1 + ch.fails)) : ch.live ? POLL_LIVE_MS : POLL_MS);
     }
+    if (ch.es) ch.es.close();
   }
 
   function broadcastMsg(msg) {
@@ -1594,7 +1663,7 @@
     if (msg.t !== 'ping') setTimeout(() => { if (MP.channel === ch) route({ ...payload, from: MP.myId }); }, 0);
     ch.queue = ch.queue.then(async () => {
       for (let i = 0; i < 3; i++) {
-        try { await sbFetch('', { method: 'POST', body: JSON.stringify({ code: ch.code, sender: MP.myId, payload }) }); return; }
+        try { await pbSend({ code: ch.code, sender: MP.myId, payload }); return; }
         catch { await sleep(600 * (i + 1)); }
       }
     });
@@ -1632,7 +1701,6 @@
   }
 
   async function createRoom() {
-    try { await loadSupabase(); } catch (e) { toast(e.message, true); return; }
     leaveRoom();
     mpStatus('Création du salon…');
     const code = newCode();
@@ -1662,7 +1730,6 @@
   async function joinRoom(raw) {
     const code = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
     if (code.length !== 4) { toast('Le code du salon fait 4 caractères.', true); return; }
-    try { await loadSupabase(); } catch (e) { toast(e.message, true); return; }
     const keptRecap = sess.get('mprecap:' + code);
     const keptId = sess.get('mp:' + code);
     const keptHost = sess.get('mphost:' + code);
@@ -1710,7 +1777,7 @@
     Object.assign(MP, { channel: null, role: null, code: '', myId: '', joined: false, players: [], phase: 'lobby', state: null, recap: null, recapSent: false, timers: [], lastRes: null, starting: false, hostLastSeen: 0, lostToast: false });
     if (code) { sess.del('mp:' + code); sess.del('mphost:' + code); sess.del('mprecap:' + code); }
     if (/salon=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
-    if (ch) ch.alive = false;
+    if (ch) { ch.alive = false; if (ch.es) ch.es.close(); }
     renderMultiCard();
   }
 

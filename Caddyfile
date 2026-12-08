@@ -1,0 +1,15 @@
+# Petit serveur web du jeu sur le serveur CEEP3 (dans son conteneur Docker).
+# Le Caddy du serveur lui transmet les visites de /ricochet/… sans ce préfixe.
+{
+	admin off
+}
+
+:8080 {
+	root * /srv
+	encode zstd gzip
+
+	# Le navigateur vérifie toujours s'il y a du neuf
+	header Cache-Control "no-cache"
+
+	file_server
+}
