@@ -50,7 +50,14 @@
   // Comptes, progression et multijoueur : PocketBase, sur le serveur de la maison (voir serveur/README.md).
   // Chemin relatif : depuis /ricochet/ c'est /pb/api (le PocketBase des joueurs) ; une préversion privée
   // (/preview/ricochet/<n>/) utilise son propre PocketBase d'essai, à /preview/ricochet/pb/api.
-  const PB = new URL('../pb/api', location.href).pathname;
+  // Sur Cloudflare Pages (….pages.dev), le jeu est servi ailleurs que le serveur : il appelle alors PocketBase à
+  // l'adresse complète du serveur (PocketBase accepte les appels d'autres sites).
+  const SERVEUR = 'https://serveur.tail43c9a7.ts.net';
+  const PB = location.hostname.endsWith('.pages.dev') ? SERVEUR + '/pb/api' : new URL('../pb/api', location.href).pathname;
+  // Le serveur des comptes s'éteint la nuit pour économiser l'électricité (réglage du panneau du serveur).
+  const NUIT = 'de 3 h à 12 h 30';
+  // Page de dons (Liberapay). Vide : le bouton « Soutenir Ricochet » reste caché.
+  const DON_URL = '';
 
   // Articles connus servant aux tirages "faciles", aux cibles et au défi du jour.
   const POOL = [
@@ -345,7 +352,7 @@
     let r;
     try {
       r = await fetch(PB + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal });
-    } catch { throw new Error('Serveur injoignable : vérifie ta connexion.'); } finally { clearTimeout(to); }
+    } catch { throw new Error('Serveur des comptes injoignable : vérifie ta connexion. Il se repose aussi chaque nuit ' + NUIT + ' (heure de Paris).'); } finally { clearTimeout(to); }
     const txt = await r.text();
     let j = null;
     try { j = txt ? JSON.parse(txt) : null; } catch { /* réponse vide */ }
@@ -924,7 +931,7 @@
     showScreen('game');
     $('#hud-type').hidden = true;
     setLoading(true, 'Préparation de la partie…');
-    $('#article').innerHTML = '';
+    clearArticle();
     $('#target-card').innerHTML = '';
     $('#trail').innerHTML = '';
     let pairs;
@@ -1084,7 +1091,13 @@
 
   function renderArticle(title, html) {
     $('#article').innerHTML = `<h1 class="art-title">${esc(title)}</h1>${sanitize(html)}`;
+    // Licence CC BY-SA 4.0 de Wikipédia : source, auteurs (historique) et licence sous chaque article affiché.
+    const t = encodeURIComponent(String(title).replace(/ /g, '_'));
+    const src = $('#art-source');
+    src.innerHTML = `Article « <a href="${WIKI}/wiki/${t}" target="_blank" rel="noopener">${esc(title)}</a> » de Wikipédia en français, écrit par <a href="${WIKI}/w/index.php?title=${t}&amp;action=history" target="_blank" rel="noopener">ses contributeurs</a>, sous licence <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.fr" target="_blank" rel="noopener">CC BY-SA 4.0</a>. Ricochet n'est pas affilié à la Wikimedia Foundation.`;
+    src.hidden = false;
   }
+  function clearArticle() { $('#article').innerHTML = ''; $('#art-source').hidden = true; }
 
   $('#article').addEventListener('click', (e) => {
     const a = e.target.closest('a');
@@ -1980,7 +1993,7 @@
       <div class="route-line"><span class="stop first">${esc(pair.start)}</span><span class="arrow">→</span><span class="stop last">${esc(pair.target)}</span></div>
     </div>`);
     showScreen('game');
-    $('#article').innerHTML = '';
+    clearArticle();
     let k = 3;
     const iv = setInterval(() => {
       k--;
@@ -2348,6 +2361,19 @@
   }
   const heroObserver = new ResizeObserver(drawHero);
   heroObserver.observe($('#hero-route'));
+
+  // ---------- Pied de page : dons, et serveur des comptes endormi ----------
+  if (DON_URL) { $('#don-link').href = DON_URL; $('#don-wrap').hidden = false; }
+  (async () => {
+    const ctl = new AbortController();
+    const to = setTimeout(() => ctl.abort(), 8000);
+    let ok = false;
+    try { ok = (await fetch(PB + '/health', { signal: ctl.signal })).ok; } catch { /* injoignable */ } finally { clearTimeout(to); }
+    if (!ok) {
+      $('#server-note').textContent = 'Le serveur des comptes se repose (il dort chaque nuit ' + NUIT + ', heure de Paris). Tu peux jouer sans compte en attendant : les comptes, le classement et le multijoueur reviennent ensuite.';
+      $('#server-note').hidden = false;
+    }
+  })();
 
   // ---------- Démarrage ----------
   renderPlayerChip();
