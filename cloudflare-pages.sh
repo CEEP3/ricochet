@@ -1,6 +1,6 @@
 #!/bin/sh
-# Construction pour Cloudflare Pages : ne publie que les fichiers du jeu (ni le code serveur, ni les fichiers SQL).
-# Réglages du projet Cloudflare Pages : commande de construction « sh cloudflare-pages.sh », dossier de sortie « dist ».
+# Construction pour Cloudflare (Workers ou Pages) : ne publie que les fichiers du jeu (ni le code serveur, ni les SQL).
+# Commande de construction « sh cloudflare-pages.sh » ; dossier publié « dist » (voir wrangler.jsonc).
 set -e
 rm -rf dist
 mkdir dist

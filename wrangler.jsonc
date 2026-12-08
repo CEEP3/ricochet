@@ -1,0 +1,8 @@
+// Cloudflare Workers : publie seulement les fichiers du jeu (dossier dist, fabriqué par cloudflare-pages.sh).
+{
+  "name": "ricochet",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist"
+  }
+}

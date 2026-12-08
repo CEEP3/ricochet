@@ -47,11 +47,12 @@ Le jeu lui-même est servi par un petit conteneur Caddy (`Dockerfile`, `Caddyfil
 
 Avant le déménagement, tout passait par un projet Supabase : les scripts `supabase*.sql` sont gardés pour mémoire.
 
-## Cloudflare Pages (pages du jeu toujours en ligne)
+## Cloudflare (pages du jeu toujours en ligne)
 
-Les pages du jeu peuvent aussi être servies par Cloudflare Pages (gratuit), pour rester jouables la nuit quand le
-serveur de la maison est éteint. Réglages du projet Cloudflare Pages, relié à ce dépôt : branche `main`, commande de
-construction `sh cloudflare-pages.sh`, dossier de sortie `dist`. Sur une adresse `….pages.dev`, le jeu appelle
-PocketBase à l'adresse complète du serveur ; si le serveur dort, un message invite à jouer sans compte.
+Les pages du jeu sont aussi servies par Cloudflare (gratuit), pour rester jouables la nuit quand le serveur de la
+maison est éteint. Projet « Worker » relié à ce dépôt : branche `main`, commande de construction
+`sh cloudflare-pages.sh`, commande de déploiement `npx wrangler deploy` (lit `wrangler.jsonc`, qui publie le dossier
+`dist`). Sur une adresse `….workers.dev` ou `….pages.dev`, le jeu appelle PocketBase à l'adresse complète du serveur ;
+si le serveur dort, un message invite à jouer sans compte.
 
 Pages légales : `infos.html` (mentions légales, confidentialité, conditions).
