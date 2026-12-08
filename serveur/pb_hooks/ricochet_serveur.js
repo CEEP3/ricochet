@@ -232,9 +232,13 @@ const F = {
       .map((o) => Object.assign(o, { equipped: JSON.parse(o.equipped || '{}') }));
   },
 
-  // Défi du jour : la première tentative de chacun
+  // Défi du jour : la première tentative de chacun. Les trajets ne sont envoyés qu'à un joueur connecté qui a déjà
+  // fait le défi du jour (réussi ou abandonné) : sinon on pourrait recopier la solution.
   daily_board(e, app) {
     const jour = L.jourParis(Date.now());
+    const a = e.auth && e.auth.collection().name === 'users' ? e.auth : null;
+    const aJoue = !!a && nombre(app, `SELECT COUNT(*) AS n FROM ricochet_manches WHERE user = {:u} AND mode = 'daily' AND day = {:d}`,
+      { u: a.id, d: jour }) > 0;
     return rows(app, `SELECT u.pseudo AS pseudo, COALESCE(p.equipped, '{}') AS equipped, m.score AS score, m.clicks AS clicks,
         m.elapsed_ms AS elapsed_ms, m.path AS path
       FROM ricochet_manches m JOIN users u ON u.id = m.user LEFT JOIN ricochet_profils p ON p.user = m.user
@@ -242,7 +246,8 @@ const F = {
         AND m.quand = (SELECT MIN(m2.quand) FROM ricochet_manches m2 WHERE m2.user = m.user AND m2.mode = 'daily' AND m2.day = {:d})
       GROUP BY m.user`, { d: jour },
     { pseudo: '', equipped: '', score: 0, clicks: 0, elapsed_ms: 0, path: '' })
-      .map((o) => Object.assign(o, { equipped: JSON.parse(o.equipped || '{}'), path: JSON.parse(o.path || '[]') }));
+      .map((o) => Object.assign(o, { equipped: JSON.parse(o.equipped || '{}'),
+        path: aJoue ? JSON.parse(o.path || '[]') : [], path_hidden: !aJoue }));
   },
 
   delete_my_account(e, app) {

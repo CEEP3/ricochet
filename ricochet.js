@@ -893,6 +893,18 @@
     return Math.round((3000 * place + 2000 * timeFactor(ms)) * clickFactor(clicks) * Math.pow(0.9, cheats || 0));
   }
   // Variation de cote : une manche à ~3 500 points ne fait rien bouger.
+  // Partie classée (compte pour la cote) ou amicale : défis, parcours choisis à la main, défi du jour déjà joué.
+  const MODES_AMICAUX = ['custom', 'challenge', 'multi-custom'];
+  function modeReel(g) { return g && g.multi ? (MP.settings && MP.settings.mode === 'custom' ? 'multi-custom' : 'multi') : g && g.mode; }
+  function partieClassee(mode) {
+    if (MODES_AMICAUX.includes(mode)) return false;
+    if (mode === 'daily' && store.get('daily:' + todayKey(), null)) return false;
+    return true;
+  }
+  function typePartieHtml(classee) {
+    return classee ? '<span class="partie-type" title="Le résultat compte pour ta cote">Partie classée</span>'
+      : '<span class="partie-type amicale" title="Le résultat ne change pas ta cote">Partie amicale : ne compte pas pour la cote</span>';
+  }
   function ratingDelta(score, won) { return won ? Math.round((score - 3500) / 60) : -20; }
   function liveScore() {
     if (!R) return 0;
@@ -932,6 +944,11 @@
     const pair = G.pairs[G.idx];
     R = { start: pair.start, target: pair.target, current: null, stack: [], trail: [], clicks: 0, backs: 0, cheats: 0, elapsed: 0, activeSince: 0, done: false, won: false, visited: new Set() };
     $('#hud-round').textContent = G.multi ? 'Manche ' + (G.mround + 1) + '/' + G.mrounds : 'Manche ' + (G.idx + 1) + '/' + G.pairs.length;
+    if (G.classee === undefined) G.classee = partieClassee(modeReel(G));
+    const ht = $('#hud-type');
+    ht.hidden = false; ht.className = 'hud-type' + (G.classee ? '' : ' amicale');
+    ht.textContent = G.classee ? 'Classée' : 'Amicale';
+    ht.title = G.classee ? 'Le résultat compte pour ta cote' : 'Partie amicale : le résultat ne change pas ta cote';
     renderRace();
     $('#hud-start').textContent = R.start;
     $('#hud-target').textContent = R.target;
@@ -1099,7 +1116,7 @@
     if (!R || R.done) return;
     openModal(`
       <h2>Abandonner ?</h2>
-      <p class="sub">${G.pairs.length > 1 ? 'La manche vaut 0 point. Tu pourras continuer les manches suivantes.' : 'La partie vaut 0 point et ta cote baisse un peu.'}</p>
+      <p class="sub">${G.pairs.length > 1 ? 'La manche vaut 0 point. Tu pourras continuer les manches suivantes.' : (G.classee === false ? 'La partie vaut 0 point. Partie amicale : ta cote ne change pas.' : 'La partie vaut 0 point et ta cote baisse un peu.')}</p>
       <div class="modal-actions">
         <button class="btn btn-accent" id="q-yes" type="button">Abandonner la manche</button>
         <button class="btn btn-light" id="q-no" type="button">Continuer à chercher</button>
@@ -1190,6 +1207,8 @@
     for (const r of G.results) delta += ratingDelta(r.score, r.won);
     const dailyAlready = G.mode === 'daily' && store.get('daily:' + todayKey(), null);
     if (dailyAlready) delta = 0; // seule la première tentative du jour compte
+    const amicale = G.classee === false || MODES_AMICAUX.includes(G.mode);
+    if (amicale) delta = 0; // défis et parcours choisis à la main : partie amicale
     p.rating = Math.max(0, before + delta);
     p.peak = Math.max(p.peak || 1000, p.rating);
     p.games++; p.rounds += G.results.length; p.wins += won; p.totalScore += total;
@@ -1215,12 +1234,13 @@
     openModal(`
       <h2>${G.results.length > 1 ? 'Partie terminée' : (G.results[0].won ? 'Bien joué' : 'Partie terminée')}</h2>
       <p class="sub">${esc(DIFF_LABEL[G.mode] || '')} · ${won}/${G.results.length} cible${G.results.length > 1 ? 's' : ''} atteinte${won > 1 ? 's' : ''}</p>
+      ${typePartieHtml(!amicale)}
       <div class="big-score">${fmtNum(total)} <small>/ ${fmtNum(max)}</small></div>
       <div class="score-bar"><i style="width:0"></i></div>
       ${vs}
       ${loggedIn() ? '<div class="gains" id="gains-total"><span class="muted">Enregistrement…</span></div>' : `<div class="rating-change ${delta >= 0 ? 'up' : 'down'}">
         <span class="tier-badge"><i style="background:${tierA.color}"></i>${tierA.name}</span>
-        ${dailyAlready ? 'Défi du jour déjà joué : cote inchangée' : `${before} → ${p.rating} (${delta >= 0 ? '+' : ''}${delta})${tierA.name !== tierB.name ? (p.rating > before ? ' · promotion !' : ' · rétrogradation') : ''}`}
+        ${dailyAlready ? 'Défi du jour déjà joué : cote inchangée' : amicale ? 'Partie amicale : cote inchangée' : `${before} → ${p.rating} (${delta >= 0 ? '+' : ''}${delta})${tierA.name !== tierB.name ? (p.rating > before ? ' · promotion !' : ' · rétrogradation') : ''}`}
       </div>`}
       ${G.results.length > 1 ? `<div class="scroll"><table class="rounds-table"><tr><th>#</th><th>Parcours</th><th class="num">Clics</th><th class="num">Temps</th><th class="num">Points</th></tr>${rows}</table></div>` : routeHtml(G.results[0].path, G.results[0].won)}
       <div class="modal-actions">
@@ -1416,8 +1436,8 @@
         'Aucune manche cette semaine pour l\'instant.');
     } else if (boardTab === 'daily') {
       online(5, '<tr><th>#</th><th>Joueur</th><th class="num">Clics</th><th class="num">Temps</th><th class="num">Points</th></tr>',
-        () => rpc('daily_board', {}, false).then((l) => (l || []).sort((a, b) => b.score - a.score || a.elapsed_ms - b.elapsed_ms)),
-        (x, i) => `<tr class="${isMe(x) ? 'me' : ''}"><td class="pos">${i + 1}</td><td>${nameHtml(x.pseudo, x.equipped)}<div class="route">${esc((x.path || []).join(' → '))}</div></td><td class="num">${x.score ? x.clicks : '–'}</td><td class="num">${fmtTime(x.elapsed_ms)}</td><td class="num"><b>${fmtNum(x.score)}</b></td></tr>`,
+        () => rpc('daily_board', {}).then((l) => (l || []).sort((a, b) => b.score - a.score || a.elapsed_ms - b.elapsed_ms)),
+        (x, i) => `<tr class="${isMe(x) ? 'me' : ''}"><td class="pos">${i + 1}</td><td>${nameHtml(x.pseudo, x.equipped)}${x.path_hidden ? '<div class="route cachee">🔒 Termine le défi du jour pour voir les trajets</div>' : `<div class="route">${esc((x.path || []).join(' → '))}</div>`}</td><td class="num">${x.score ? x.clicks : '–'}</td><td class="num">${fmtTime(x.elapsed_ms)}</td><td class="num"><b>${fmtNum(x.score)}</b></td></tr>`,
         'Personne n\'a encore joué le défi du jour avec un compte.');
     } else if (boardTab === 'local') {
       const list = Object.values(profiles()).sort((a, b) => b.rating - a.rating);
@@ -1978,7 +1998,7 @@
       trySubmitMulti();
     }
     const p = profile(G ? G.player : getName());
-    const delta = ratingDelta(res.score, res.won);
+    const delta = modeReel({ multi: true }) === 'multi-custom' ? 0 : ratingDelta(res.score, res.won); // parcours choisi : amicale
     p.rating = Math.max(0, p.rating + delta);
     p.peak = Math.max(p.peak || 1000, p.rating);
     p.games++; p.rounds++; p.wins += res.won ? 1 : 0; p.totalScore += res.score;

@@ -89,6 +89,14 @@ const d1 = (await rpc('submit_round', { p: daily }, ta)).j; const d2 = (await rp
 ok(d1.rating_delta !== 0 && d2.rating_delta === 0 && d2.xp === Math.trunc(Math.trunc(d2.score / 10) / 5) + d2.quests.reduce((s, x) => s + x.xp, 0),
   'défi du jour : seule la première tentative compte');
 ok((await rpc('daily_board')).j.filter((x) => x.pseudo === A).length === 1, 'défi du jour : une seule ligne par joueur');
+const ligneA = (l) => l.find((x) => x.pseudo === A);
+const vuParA = (await rpc('daily_board', {}, ta)).j; const vuParB = (await rpc('daily_board', {}, tb)).j; const vuAnonyme = (await rpc('daily_board')).j;
+ok(ligneA(vuParA).path.length === 2 && ligneA(vuParA).path_hidden === false, 'défi du jour : trajets visibles pour qui l\'a joué');
+ok(ligneA(vuParB).path.length === 0 && ligneA(vuParB).path_hidden === true && ligneA(vuParB).score === d1.score,
+  'défi du jour : trajets cachés (mais score visible) pour qui ne l\'a pas joué');
+ok(ligneA(vuAnonyme).path.length === 0 && ligneA(vuAnonyme).path_hidden === true, 'défi du jour : trajets cachés sans compte');
+await rpc('submit_round', { p: { mode: 'daily', start: 'Paris', target: 'Lune', path: ['Paris', 'Rome'], clicks: 1, elapsed: 30000, won: false } }, tb);
+ok(ligneA((await rpc('daily_board', {}, tb)).j).path.length === 2, 'défi du jour : trajets visibles après un abandon');
 
 console.log('Salons multijoueur');
 const code = 'T' + suffixe.slice(0, 3).toUpperCase().replace(/[^A-Z0-9]/g, 'Z');
