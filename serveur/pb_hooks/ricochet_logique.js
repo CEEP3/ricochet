@@ -144,7 +144,7 @@ function soumettreManche(p, ctx) {
   let score = 0;
   if (gagne) {
     const tf = Math.min(1, Math.max(0.4, 1 - (ms / 1000 - 20) / 600));
-    const cf = Math.max(0.5, 1 - 0.02 * Math.max(0, clics - 3));
+    const cf = Math.max(0.5, 1 - 0.01 * Math.max(0, clics - 3));
     if ((mode === 'multi' || mode === 'multi-custom') && rang !== null && joueurs !== null && joueurs > 1) {
       rang = Math.min(Math.max(rang, 1), joueurs);
       const retard = ecart === null ? 1 : Math.min(1, Math.min(ecart, ms) / 60000);
