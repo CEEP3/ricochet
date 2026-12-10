@@ -124,6 +124,8 @@ function soumettreManche(p, ctx) {
   const joueurs = entier(p.players) || null;
   // Retard sur le premier arrivé (multijoueur) ; absent = ancienne version du jeu : place en entier.
   const ecart = p.gap == null ? null : Math.max(0, entier(p.gap) || 0);
+  // Plafond : score du joueur arrivé juste avant, moins 1 (l'ordre d'arrivée reste l'ordre des scores).
+  const plafond = p.cap == null ? null : Math.max(0, entier(p.cap) || 0);
   const aujourdhui = jourParis(ctx.maintenant);
   const semaine = lundi(aujourdhui);
 
@@ -147,6 +149,7 @@ function soumettreManche(p, ctx) {
       rang = Math.min(Math.max(rang, 1), joueurs);
       const retard = ecart === null ? 1 : Math.min(1, Math.min(ecart, ms) / 60000);
       score = arrondiPair((3000 * (1 - (rang - 1) / joueurs * retard) + 2000 * tf) * cf * Math.pow(0.9, triches));
+      if (rang > 1 && plafond !== null) score = Math.min(score, plafond);
     } else {
       score = arrondiPair(5000 * tf * cf * Math.pow(0.9, triches));
     }

@@ -1885,8 +1885,12 @@
       const rank = won ? MP.players.filter((x) => x.prog && x.prog.won).length + 1 : 0;
       const first = MP.players.find((x) => x.prog && x.prog.won && x.prog.rank === 1);
       const gap = won ? (first ? Math.max(0, elapsedMs - first.prog.elapsed) : 0) : 0;
-      const score = won ? multiScore(rank, MP.roundPlayers || MP.players.length, elapsedMs, Math.max(0, Number(d.cheats) || 0), Math.max(0, Number(d.clicks) || 0), gap) : 0;
-      p.prog = { clicks: Math.max(0, Math.round(Number(d.clicks) || 0)), elapsed: elapsedMs, done: !!d.done, won, score, rank, gap };
+      // C'est une course : on ne dépasse jamais le score du joueur arrivé juste avant (au plus 1 point de moins).
+      const ahead = rank > 1 ? MP.players.find((x) => x.prog && x.prog.won && x.prog.rank === rank - 1) : null;
+      const cap = ahead ? Math.max(0, ahead.prog.score - 1) : null;
+      let score = won ? multiScore(rank, MP.roundPlayers || MP.players.length, elapsedMs, Math.max(0, Number(d.cheats) || 0), Math.max(0, Number(d.clicks) || 0), gap) : 0;
+      if (cap !== null) score = Math.min(score, cap);
+      p.prog = { clicks: Math.max(0, Math.round(Number(d.clicks) || 0)), elapsed: elapsedMs, done: !!d.done, won, score, rank, gap, cap };
       if (p.prog.done) p.total += p.prog.score;
       checkRoundEnd();
       pushState();
@@ -2051,6 +2055,7 @@
     if (sameRound && me.prog.won && me.prog.rank) {
       extra.rank = me.prog.rank;
       if (typeof me.prog.gap === 'number') extra.gap = Math.round(me.prog.gap);
+      if (typeof me.prog.cap === 'number') extra.cap = Math.round(me.prog.cap);
       extra.players = Math.max(me.prog.rank, st.players.filter((p) => !(p.prog && p.prog.late)).length);
     }
     t.res.submit = submitRound(t.res, t.mode, extra);
