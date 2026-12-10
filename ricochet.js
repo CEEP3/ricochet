@@ -442,11 +442,11 @@
   const eqId = (k) => (ACC.me && ACC.me.equipped && ACC.me.equipped[k]) || '';
   const cosKey = (id) => (id ? String(id).replace(/^[a-z]+-/, '') : '');
   const myTrail = () => cosKey(eqId('trail'));
-  function myCos() { return loggedIn() ? { trail: eqId('trail'), frame: eqId('frame'), title: eqId('title') } : null; }
+  function myCos() { return loggedIn() ? { trail: eqId('trail'), frame: eqId('frame'), title: eqId('title'), effect: eqId('effect') } : null; }
   function cleanCos(c) {
     if (!c || typeof c !== 'object') return null;
     const out = {};
-    for (const k of ['trail', 'frame', 'title']) if (typeof c[k] === 'string' && new RegExp('^' + k + '-[a-z0-9-]{1,24}$').test(c[k])) out[k] = c[k];
+    for (const k of ['trail', 'frame', 'title', 'effect']) if (typeof c[k] === 'string' && new RegExp('^' + k + '-[a-z0-9-]{1,24}$').test(c[k])) out[k] = c[k];
     return out;
   }
   function nameHtml(name, cos, withTitle = true) {
@@ -464,11 +464,11 @@
 
   // Effets de victoire
   const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  function playEffect(id) {
+  function playEffect(id, behind = false) {
     const k = cosKey(id);
     if (!k || reduceMotion()) return;
     const layer = document.createElement('div');
-    layer.className = 'fx';
+    layer.className = behind ? 'fx fx-bg' : 'fx';
     layer.setAttribute('aria-hidden', 'true');
     const W = window.innerWidth, H = window.innerHeight;
     const rnd = (a, b) => a + Math.random() * (b - a);
@@ -506,9 +506,61 @@
       }
       frames.push({ transform: `translate(${W + 40}px, ${ground - 40}px)`, offset: 1 });
       try { ball.animate(frames, { duration: dur, fill: 'forwards' }); } catch { /* animation indisponible */ }
+    } else if (k === 'bulles') {
+      for (let i = 0; i < 40; i++) {
+        const el = document.createElement('i');
+        el.className = 'bubble';
+        el.style.setProperty('--x', rnd(0, 100) + 'vw');
+        el.style.setProperty('--s', rnd(14, 46) + 'px');
+        el.style.setProperty('--dx', rnd(-8, 8) + 'vw');
+        el.style.setProperty('--d', rnd(2, 3.2) + 's');
+        el.style.setProperty('--w', rnd(0, 0.8) + 's');
+        layer.appendChild(el);
+      }
+    } else if (k === 'feux') {
+      const colors = ['#ff5a3c', '#f5b700', '#14a06a', '#8ea2ff', '#ff7ac8'];
+      for (let b = 0; b < 5; b++) {
+        const cx = rnd(15, 85), cy = rnd(15, 55), w = b * 0.45, c = colors[b % colors.length];
+        for (let i = 0; i < 26; i++) {
+          const el = document.createElement('i');
+          el.className = 'spark';
+          const a = (i / 26) * Math.PI * 2, r = rnd(90, 170);
+          el.style.left = cx + 'vw'; el.style.top = cy + 'vh';
+          el.style.setProperty('--tx', Math.cos(a) * r + 'px');
+          el.style.setProperty('--ty', Math.sin(a) * r + 'px');
+          el.style.setProperty('--w', w + 's');
+          el.style.setProperty('--c', c);
+          layer.appendChild(el);
+        }
+      }
+    } else if (k === 'liens') {
+      const words = ['Lune', 'Jazz', 'Chat', 'Paris', 'Volcan', 'Napoléon', 'Astéroïde', 'Baleine', 'Pizza', 'Égypte', 'Football', 'Mozart', 'Soleil', 'Dinosaure'];
+      for (let i = 0; i < 34; i++) {
+        const el = document.createElement('i');
+        el.className = 'word';
+        el.textContent = words[i % words.length];
+        el.style.setProperty('--x', rnd(0, 92) + 'vw');
+        el.style.setProperty('--dx', rnd(-4, 4) + 'vw');
+        el.style.setProperty('--r', rnd(-40, 40) + 'deg');
+        el.style.setProperty('--s', rnd(14, 24) + 'px');
+        el.style.setProperty('--d', rnd(1.8, 3) + 's');
+        el.style.setProperty('--w', rnd(0, 0.7) + 's');
+        layer.appendChild(el);
+      }
     } else return;
     document.body.appendChild(layer);
     setTimeout(() => layer.remove(), 3800);
+  }
+  // Fin de partie multijoueur : l'effet de victoire du gagnant joue en fond, trois fois.
+  let finalFxTimer = 0;
+  function playWinnerEffect(st) {
+    clearInterval(finalFxTimer);
+    const best = sortedPlayers(st)[0];
+    const fx = best && best.total > 0 && cleanCos(best.cos);
+    if (!fx || !fx.effect) return;
+    let n = 0;
+    playEffect(fx.effect, true);
+    finalFxTimer = setInterval(() => { if (++n >= 3 || !MP.state || MP.state.phase !== 'final') { clearInterval(finalFxTimer); return; } playEffect(fx.effect, true); }, 3600);
   }
 
   // ---------- Enregistrement des manches et gains ----------
@@ -882,20 +934,25 @@
   let R = null; // manche en cours
   let tick = 0;
 
-  // Barème : surtout le temps, avec une pénalité par tranche de 5 clics.
+  // Barème : surtout le temps, avec une pénalité pour chaque clic.
   // 100 % jusqu'à 20 s, puis baisse douce (−1 % toutes les 6 s), jamais sous 40 %.
   // Ex. : 1 min ≈ 4 670, 2 min ≈ 4 170, 3 min ≈ 3 670, 5 min ≈ 2 670, au-delà de 6 min 20 : 2 000.
   function timeFactor(ms) { return Math.min(1, Math.max(0.4, 1 - (ms / 1000 - 20) / 600)); }
-  // Pénalité de clics : les 5 premiers sont gratuits, puis −10 % par tranche de 5 clics (au plus −50 %).
-  // 1–5 clics : 0 % · 6–10 : −10 % · 11–15 : −20 % · 16–20 : −30 % · 21–25 : −40 % · 26 et plus : −50 %.
-  function clickFactor(clicks) { return Math.max(0.5, 1 - 0.1 * Math.floor(Math.max(0, (clicks || 0) - 1) / 5)); }
+  // Pénalité de clics : les 3 premiers sont gratuits, puis −1 % par clic (au plus −50 %).
+  // 3 clics : 0 % · 5 : −2 % · 7 : −4 % · 10 : −7 % · 20 : −17 % · 53 et plus : −50 %.
+  function clickFactor(clicks) { return Math.max(0.5, 1 - 0.01 * Math.max(0, (clicks || 0) - 3)); }
   function roundScore(r) {
     if (!r.won) return 0;
     return Math.round(MAX_ROUND * timeFactor(r.elapsed) * clickFactor(r.clicks) * Math.pow(0.9, r.cheats || 0));
   }
-  // En multijoueur, l'ordre d'arrivée compte : 3 000 points selon la place, 2 000 selon le temps.
-  function multiScore(rank, nPlayers, ms, cheats, clicks) {
-    const place = nPlayers > 1 ? 1 - (rank - 1) / nPlayers : 1;
+  // En multijoueur, l'arrivée compte : 3 000 points selon la place, 2 000 selon le temps.
+  // La place se perd peu à peu selon le retard sur le premier (en entier à 1 min de retard) :
+  // arriver 1 s après lui ne coûte que 1/60 de l'écart de place.
+  const GAP_FULL_MS = 60000;
+  function multiScore(rank, nPlayers, ms, cheats, clicks, gapMs) {
+    const steps = nPlayers > 1 ? (rank - 1) / nPlayers : 0;
+    const lag = gapMs == null ? 1 : Math.min(1, Math.max(0, gapMs) / GAP_FULL_MS);
+    const place = 1 - steps * lag;
     return Math.round((3000 * place + 2000 * timeFactor(ms)) * clickFactor(clicks) * Math.pow(0.9, cheats || 0));
   }
   // Variation de cote : une manche à ~3 500 points ne fait rien bouger.
@@ -1878,8 +1935,14 @@
       const won = !!d.won && !!d.done;
       const elapsedMs = Math.max(0, Math.round(Number(d.elapsed) || 0));
       const rank = won ? MP.players.filter((x) => x.prog && x.prog.won).length + 1 : 0;
-      const score = won ? multiScore(rank, MP.roundPlayers || MP.players.length, elapsedMs, Math.max(0, Number(d.cheats) || 0), Math.max(0, Number(d.clicks) || 0)) : 0;
-      p.prog = { clicks: Math.max(0, Math.round(Number(d.clicks) || 0)), elapsed: elapsedMs, done: !!d.done, won, score, rank };
+      const first = MP.players.find((x) => x.prog && x.prog.won && x.prog.rank === 1);
+      const gap = won ? (first ? Math.max(0, elapsedMs - first.prog.elapsed) : 0) : 0;
+      // C'est une course : on ne dépasse jamais le score du joueur arrivé juste avant (au plus 1 point de moins).
+      const ahead = rank > 1 ? MP.players.find((x) => x.prog && x.prog.won && x.prog.rank === rank - 1) : null;
+      const cap = ahead ? Math.max(0, ahead.prog.score - 1) : null;
+      let score = won ? multiScore(rank, MP.roundPlayers || MP.players.length, elapsedMs, Math.max(0, Number(d.cheats) || 0), Math.max(0, Number(d.clicks) || 0), gap) : 0;
+      if (cap !== null) score = Math.min(score, cap);
+      p.prog = { clicks: Math.max(0, Math.round(Number(d.clicks) || 0)), elapsed: elapsedMs, done: !!d.done, won, score, rank, gap, cap };
       if (p.prog.done) p.total += p.prog.score;
       checkRoundEnd();
       pushState();
@@ -1954,6 +2017,8 @@
       trySubmitMulti();
       if (d.phase === 'final' && !MP.recapSent) { MP.recapSent = true; resendPaths(); }
       if (d.phase !== 'final') MP.recapSent = false;
+      if (d.phase === 'final' && !MP.finalFx) { MP.finalFx = true; playWinnerEffect(d); }
+      if (d.phase !== 'final') MP.finalFx = false;
       if (MP.role !== 'host') { MP.phase = d.phase; MP.round = d.round; MP.nRounds = d.nRounds; MP.settings = d.settings || MP.settings; }
       if (d.phase === 'final' && G && G.multi) {
         if (R && !R.done) recordMulti(finishRound(false));
@@ -2043,6 +2108,8 @@
     const extra = {};
     if (sameRound && me.prog.won && me.prog.rank) {
       extra.rank = me.prog.rank;
+      if (typeof me.prog.gap === 'number') extra.gap = Math.round(me.prog.gap);
+      if (typeof me.prog.cap === 'number') extra.cap = Math.round(me.prog.cap);
       extra.players = Math.max(me.prog.rank, st.players.filter((p) => !(p.prog && p.prog.late)).length);
     }
     t.res.submit = submitRound(t.res, t.mode, extra);

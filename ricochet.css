@@ -415,6 +415,14 @@ h1, h2, h3 { font-family: "Space Grotesk", Inter, sans-serif; letter-spacing: -.
 @keyframes fx-fall { from { transform: translate(0, 0) rotate(0); } to { transform: translate(var(--dx), 112vh) rotate(var(--r)); } }
 .fx .ball { position: absolute; top: 0; left: 0; width: 22px; height: 22px; border-radius: 50%; background: var(--coral); box-shadow: 0 0 0 4px #fff, 0 6px 16px rgba(0, 0, 0, .3); }
 .fx .ring { position: absolute; width: 24px; height: 24px; margin: -12px 0 0 -12px; border: 3px solid var(--blue); border-radius: 50%; opacity: 0; animation: fx-ring .9s ease-out var(--w) forwards; }
+/* En fond : sous le contenu de l'écran (fin de partie), sans gêner la lecture. */
+.fx.fx-bg { z-index: 0; opacity: .85; }
+#lobby { position: relative; z-index: 1; }
+.fx i.bubble { top: auto; bottom: -60px; width: var(--s); height: var(--s); background: radial-gradient(circle at 30% 30%, rgba(255, 255, 255, .9), rgba(142, 162, 255, .35) 45%, rgba(29, 63, 216, .15)); border: 1px solid rgba(142, 162, 255, .7); border-radius: 50%; animation: fx-rise var(--d) ease-out var(--w) both; }
+@keyframes fx-rise { from { transform: translate(0, 0); opacity: 0; } 15% { opacity: 1; } to { transform: translate(var(--dx), -118vh); opacity: .6; } }
+.fx i.spark { top: auto; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: var(--c); box-shadow: 0 0 8px var(--c); animation: fx-burst 1.3s cubic-bezier(.15, .7, .35, 1) var(--w) both; }
+@keyframes fx-burst { 0% { transform: translate(0, 0) scale(.4); opacity: 0; } 8% { opacity: 1; } 100% { transform: translate(var(--tx), calc(var(--ty) + 40px)) scale(1); opacity: 0; } }
+.fx i.word { width: auto; height: auto; background: none; color: var(--blue); font-size: var(--s); font-weight: 600; text-decoration: underline; white-space: nowrap; }
 @keyframes fx-ring { 0% { opacity: .9; transform: scale(.3); } 100% { opacity: 0; transform: scale(5); } }
 
 /* écran Profil */
