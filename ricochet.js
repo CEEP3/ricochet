@@ -882,20 +882,25 @@
   let R = null; // manche en cours
   let tick = 0;
 
-  // Barème : surtout le temps, avec une pénalité par tranche de 5 clics.
+  // Barème : surtout le temps, avec une pénalité pour chaque clic.
   // 100 % jusqu'à 20 s, puis baisse douce (−1 % toutes les 6 s), jamais sous 40 %.
   // Ex. : 1 min ≈ 4 670, 2 min ≈ 4 170, 3 min ≈ 3 670, 5 min ≈ 2 670, au-delà de 6 min 20 : 2 000.
   function timeFactor(ms) { return Math.min(1, Math.max(0.4, 1 - (ms / 1000 - 20) / 600)); }
-  // Pénalité de clics : les 5 premiers sont gratuits, puis −10 % par tranche de 5 clics (au plus −50 %).
-  // 1–5 clics : 0 % · 6–10 : −10 % · 11–15 : −20 % · 16–20 : −30 % · 21–25 : −40 % · 26 et plus : −50 %.
-  function clickFactor(clicks) { return Math.max(0.5, 1 - 0.1 * Math.floor(Math.max(0, (clicks || 0) - 1) / 5)); }
+  // Pénalité de clics : les 3 premiers sont gratuits, puis −2 % par clic (au plus −50 %).
+  // 3 clics : 0 % · 5 : −4 % · 7 : −8 % · 10 : −14 % · 15 : −24 % · 28 et plus : −50 %.
+  function clickFactor(clicks) { return Math.max(0.5, 1 - 0.02 * Math.max(0, (clicks || 0) - 3)); }
   function roundScore(r) {
     if (!r.won) return 0;
     return Math.round(MAX_ROUND * timeFactor(r.elapsed) * clickFactor(r.clicks) * Math.pow(0.9, r.cheats || 0));
   }
-  // En multijoueur, l'ordre d'arrivée compte : 3 000 points selon la place, 2 000 selon le temps.
-  function multiScore(rank, nPlayers, ms, cheats, clicks) {
-    const place = nPlayers > 1 ? 1 - (rank - 1) / nPlayers : 1;
+  // En multijoueur, l'arrivée compte : 3 000 points selon la place, 2 000 selon le temps.
+  // La place se perd peu à peu selon le retard sur le premier (en entier à 1 min de retard) :
+  // arriver 1 s après lui ne coûte que 1/60 de l'écart de place.
+  const GAP_FULL_MS = 60000;
+  function multiScore(rank, nPlayers, ms, cheats, clicks, gapMs) {
+    const steps = nPlayers > 1 ? (rank - 1) / nPlayers : 0;
+    const lag = gapMs == null ? 1 : Math.min(1, Math.max(0, gapMs) / GAP_FULL_MS);
+    const place = 1 - steps * lag;
     return Math.round((3000 * place + 2000 * timeFactor(ms)) * clickFactor(clicks) * Math.pow(0.9, cheats || 0));
   }
   // Variation de cote : une manche à ~3 500 points ne fait rien bouger.
@@ -1878,8 +1883,10 @@
       const won = !!d.won && !!d.done;
       const elapsedMs = Math.max(0, Math.round(Number(d.elapsed) || 0));
       const rank = won ? MP.players.filter((x) => x.prog && x.prog.won).length + 1 : 0;
-      const score = won ? multiScore(rank, MP.roundPlayers || MP.players.length, elapsedMs, Math.max(0, Number(d.cheats) || 0), Math.max(0, Number(d.clicks) || 0)) : 0;
-      p.prog = { clicks: Math.max(0, Math.round(Number(d.clicks) || 0)), elapsed: elapsedMs, done: !!d.done, won, score, rank };
+      const first = MP.players.find((x) => x.prog && x.prog.won && x.prog.rank === 1);
+      const gap = won ? (first ? Math.max(0, elapsedMs - first.prog.elapsed) : 0) : 0;
+      const score = won ? multiScore(rank, MP.roundPlayers || MP.players.length, elapsedMs, Math.max(0, Number(d.cheats) || 0), Math.max(0, Number(d.clicks) || 0), gap) : 0;
+      p.prog = { clicks: Math.max(0, Math.round(Number(d.clicks) || 0)), elapsed: elapsedMs, done: !!d.done, won, score, rank, gap };
       if (p.prog.done) p.total += p.prog.score;
       checkRoundEnd();
       pushState();
@@ -2043,6 +2050,7 @@
     const extra = {};
     if (sameRound && me.prog.won && me.prog.rank) {
       extra.rank = me.prog.rank;
+      if (typeof me.prog.gap === 'number') extra.gap = Math.round(me.prog.gap);
       extra.players = Math.max(me.prog.rank, st.players.filter((p) => !(p.prog && p.prog.late)).length);
     }
     t.res.submit = submitRound(t.res, t.mode, extra);

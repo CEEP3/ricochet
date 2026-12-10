@@ -122,6 +122,8 @@ function soumettreManche(p, ctx) {
   const gagne = p.won === true || p.won === 'true';
   let rang = entier(p.rank) || null;
   const joueurs = entier(p.players) || null;
+  // Retard sur le premier arrivé (multijoueur) ; absent = ancienne version du jeu : place en entier.
+  const ecart = p.gap == null ? null : Math.max(0, entier(p.gap) || 0);
   const aujourdhui = jourParis(ctx.maintenant);
   const semaine = lundi(aujourdhui);
 
@@ -140,10 +142,11 @@ function soumettreManche(p, ctx) {
   let score = 0;
   if (gagne) {
     const tf = Math.min(1, Math.max(0.4, 1 - (ms / 1000 - 20) / 600));
-    const cf = Math.max(0.5, 1 - 0.1 * div(Math.max(0, clics - 1), 5));
+    const cf = Math.max(0.5, 1 - 0.02 * Math.max(0, clics - 3));
     if ((mode === 'multi' || mode === 'multi-custom') && rang !== null && joueurs !== null && joueurs > 1) {
       rang = Math.min(Math.max(rang, 1), joueurs);
-      score = arrondiPair((3000 * (1 - (rang - 1) / joueurs) + 2000 * tf) * cf * Math.pow(0.9, triches));
+      const retard = ecart === null ? 1 : Math.min(1, Math.min(ecart, ms) / 60000);
+      score = arrondiPair((3000 * (1 - (rang - 1) / joueurs * retard) + 2000 * tf) * cf * Math.pow(0.9, triches));
     } else {
       score = arrondiPair(5000 * tf * cf * Math.pow(0.9, triches));
     }
