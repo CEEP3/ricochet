@@ -1621,7 +1621,7 @@
   const MAX_PLAYERS = 8;
   const OFFLINE_DROP_MS = 90000; // un joueur absent plus longtemps quitte le salon
   const HOST_GONE_MS = 25000; // sans hôte pendant ce délai, le salon est fermé
-  const MP = { channel: null, role: null, code: '', myId: '', joined: false, players: [], settings: { diff: 'facile', rounds: 3 }, phase: 'lobby', round: 0, nRounds: 3, pair: null, state: null, lastRes: null, starting: false, timers: [], hostLastSeen: 0, lostToast: false };
+  const MP = { channel: null, role: null, code: '', myId: '', joined: false, players: [], settings: { diff: 'facile', rounds: 3, tStart: 1, tDur: 60 }, deadline: null, timerBy: '', timerRank: 0, tEff: null, localDeadline: null, timerShownFor: null, phase: 'lobby', round: 0, nRounds: 3, pair: null, state: null, lastRes: null, starting: false, timers: [], hostLastSeen: 0, lostToast: false };
 
   const newCode = () => Array.from({ length: 4 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
   const newId = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
@@ -1821,6 +1821,7 @@
     sess.set('mp:' + MP.code, { id: MP.myId, host: true });
     rememberRoomInUrl();
     every(() => { if (MP.role === 'host') { pushState(); purgeOffline(); } }, 8000);
+    every(hostCheckTimer, 500);
     pushState();
     renderMultiCard();
     showScreen('lobby');
@@ -1843,7 +1844,7 @@
     MP.recap = sess.get('mprecap:' + code) || null;
     if (savedHost) {
       // L'hôte a rechargé sa page : il reprend son salon là où il en était.
-      Object.assign(MP, { role: 'host', players: savedHost.players, settings: savedHost.settings, phase: savedHost.phase, round: savedHost.round, nRounds: savedHost.nRounds, pair: savedHost.pair });
+      Object.assign(MP, { role: 'host', players: savedHost.players, settings: savedHost.settings, phase: savedHost.phase, round: savedHost.round, nRounds: savedHost.nRounds, pair: savedHost.pair, deadline: savedHost.deadline || null, timerBy: savedHost.timerBy || '', timerRank: savedHost.timerRank || 0, tEff: savedHost.tEff ?? null, roundPlayers: savedHost.roundPlayers });
       MP.players.forEach((p) => { if (p.id !== MP.myId) p.offline = p.offline || Date.now(); });
       mpStatus('Reprise du salon ' + code + '…');
       openChannel(code, () => startHosting());
@@ -1873,7 +1874,7 @@
     const ch = MP.channel; const code = MP.code; const wasHost = MP.role === 'host' && MP.joined;
     if (wasHost && ch) broadcastMsg({ t: 'closed' });
     MP.timers.forEach((id) => { clearTimeout(id); clearInterval(id); });
-    Object.assign(MP, { channel: null, role: null, code: '', myId: '', joined: false, players: [], phase: 'lobby', state: null, recap: null, recapSent: false, timers: [], lastRes: null, starting: false, hostLastSeen: 0, lostToast: false });
+    Object.assign(MP, { channel: null, role: null, code: '', myId: '', joined: false, players: [], phase: 'lobby', state: null, recap: null, recapSent: false, timers: [], lastRes: null, starting: false, hostLastSeen: 0, lostToast: false, deadline: null, timerBy: '', timerRank: 0, tEff: null, localDeadline: null, timerShownFor: null });
     if (code) { sess.del('mp:' + code); sess.del('mphost:' + code); sess.del('mprecap:' + code); }
     if (/salon=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
     if (ch) { ch.alive = false; if (ch.es) ch.es.close(); }
@@ -1885,17 +1886,93 @@
     history.replaceState(null, '', location.pathname + location.search + '#salon=' + MP.code);
   }
 
+  // --- temps limite par manche ---
+  // L'hôte règle la durée et quand le chrono démarre (dès le départ, ou quand 1, 2 ou 3 joueurs ont trouvé).
+  // L'hôte est l'arbitre : il garde l'heure de fin et classe « hors temps » ceux qui ne sont pas arrivés.
+  const T_STARTS = [0, 1, 2, 3];
+  const T_DURS = [0, 30, 60, 120, 180, 300, 600];
+  const tDurOf = (st) => { const v = Number(st && st.tDur); return T_DURS.includes(v) ? v : 60; };
+  const tStartOf = (st) => { const v = Number(st && st.tStart); return T_STARTS.includes(v) ? v : 1; };
+  const fmtDur = (sec) => (sec < 60 ? sec + ' s' : sec % 60 ? Math.floor(sec / 60) + ' min ' + (sec % 60) + ' s' : sec / 60 + ' min');
+  const fmtClock = (ms) => { const t = Math.max(0, Math.ceil(ms / 1000)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
+  // Seuil réel du chrono pour n joueurs : il doit rester au moins un joueur à minuter (null = pas de chrono).
+  function timerThreshold(st, n) {
+    if (!tDurOf(st)) return null;
+    const s = tStartOf(st);
+    if (s === 0) return 0;
+    return n >= 2 ? Math.min(s, n - 1) : null;
+  }
+  const startLabel = (k) => (k === 0 ? 'dès le départ' : k === 1 ? 'quand le 1er a trouvé' : `quand ${k} joueurs ont trouvé`);
+  function timerSummary(st, n) {
+    if (!tDurOf(st)) return 'sans limite de temps';
+    const k = timerThreshold(st, n);
+    return k === null ? `${fmtDur(tDurOf(st))} ${startLabel(tStartOf(st))} (il faut au moins 2 joueurs)` : `${fmtDur(tDurOf(st))} ${startLabel(k)}`;
+  }
+  function hostCheckTimer() {
+    if (MP.role !== 'host' || MP.phase !== 'playing' || !MP.deadline || Date.now() < MP.deadline) return;
+    for (const p of MP.players) {
+      if (p.prog && p.prog.done) continue;
+      p.prog = { clicks: (p.prog && p.prog.clicks) || 0, elapsed: (p.prog && p.prog.elapsed) || 0, done: true, won: false, score: 0, rank: 0, timeout: true };
+    }
+    MP.deadline = null;
+    checkRoundEnd();
+    pushState();
+  }
+  // Chez chaque joueur : heure de fin locale (recalée sur le temps restant envoyé par l'hôte), bandeau et fin de manche.
+  function timerFromState(d) {
+    const t = d.phase === 'playing' && d.timer;
+    if (!t) { MP.localDeadline = null; return; }
+    const dl = Date.now() + Math.max(0, Number(t.left) || 0);
+    if (!MP.localDeadline || Math.abs(MP.localDeadline - dl) > 1500) MP.localDeadline = dl;
+    const key = d.round + ':' + (t.by || '') + ':' + (t.rank || 0);
+    if (MP.timerShownFor === key) return;
+    MP.timerShownFor = key;
+    const running = G && G.multi && R && !R.done;
+    if (running && t.by) toast(`${t.rank > 1 ? `${t.rank} joueurs ont trouvé` : `${String(t.by).slice(0, 20)} a trouvé`} ! Il vous reste ${fmtDur(Math.round(Math.max(0, Number(t.left) || 0) / 1000))}.`, true);
+  }
+  function timeoutFromState(d) {
+    if (!(d.phase === 'playing' || d.phase === 'roundEnd') || !G || !G.multi || !R || R.done || G.mround !== d.round) return;
+    const me = d.players.find((p) => p.id === MP.myId);
+    if (!(me && me.prog && me.prog.timeout)) return;
+    closeModal();
+    const res = finishRound(false);
+    res.timeout = true;
+    showRoundResult(res);
+  }
+  function renderTimer() {
+    const el = document.getElementById('race-timer');
+    const st = MP.state;
+    const wait = document.getElementById('mp-wait-timer');
+    const left = MP.localDeadline ? MP.localDeadline - Date.now() : null;
+    if (wait) wait.textContent = left !== null ? ` Fin de la manche dans ${fmtClock(left)}.` : '';
+    if (!el) return;
+    if (left !== null) {
+      el.hidden = false;
+      el.textContent = '⏱ ' + fmtClock(left);
+      el.classList.toggle('warn', left <= 30000 && left > 10000);
+      el.classList.toggle('crit', left <= 10000);
+      el.classList.remove('idle');
+    } else if (st && st.phase === 'playing' && st.tEff > 0 && tDurOf(st.settings)) {
+      el.hidden = false;
+      el.textContent = `⏱ ${fmtDur(tDurOf(st.settings))} ${startLabel(st.tEff)}`;
+      el.classList.remove('warn', 'crit');
+      el.classList.add('idle');
+    } else el.hidden = true;
+  }
+  setInterval(renderTimer, 250);
+
   // --- côté hôte ---
   function snapshot() {
     return {
-      t: 'state', code: MP.code, phase: MP.phase, round: MP.round, nRounds: MP.nRounds, settings: { diff: MP.settings.diff, rounds: MP.settings.rounds, mode: MP.settings.mode || 'random' }, pair: MP.pair,
+      t: 'state', code: MP.code, phase: MP.phase, round: MP.round, nRounds: MP.nRounds, settings: { diff: MP.settings.diff, rounds: MP.settings.rounds, mode: MP.settings.mode || 'random', tStart: tStartOf(MP.settings), tDur: tDurOf(MP.settings) }, pair: MP.pair,
+      tEff: MP.tEff, timer: MP.deadline ? { left: Math.max(0, MP.deadline - Date.now()), by: MP.timerBy, rank: MP.timerRank } : null,
       players: MP.players.map(({ id, name, host, total, prog, offline, cos }) => ({ id, name, host, total, prog, offline: !!offline, cos: cos || null })),
     };
   }
   function pushState() {
     if (MP.role !== 'host') return;
     const s = snapshot();
-    sess.set('mphost:' + MP.code, { players: MP.players, settings: MP.settings, phase: MP.phase, round: MP.round, nRounds: MP.nRounds, pair: MP.pair });
+    sess.set('mphost:' + MP.code, { players: MP.players, settings: MP.settings, phase: MP.phase, round: MP.round, nRounds: MP.nRounds, pair: MP.pair, deadline: MP.deadline, timerBy: MP.timerBy, timerRank: MP.timerRank, tEff: MP.tEff, roundPlayers: MP.roundPlayers });
     broadcastMsg(s);
   }
   function checkRoundEnd() {
@@ -1943,6 +2020,9 @@
       let score = won ? multiScore(rank, MP.roundPlayers || MP.players.length, elapsedMs, Math.max(0, Number(d.cheats) || 0), Math.max(0, Number(d.clicks) || 0), gap) : 0;
       if (cap !== null) score = Math.min(score, cap);
       p.prog = { clicks: Math.max(0, Math.round(Number(d.clicks) || 0)), elapsed: elapsedMs, done: !!d.done, won, score, rank, gap, cap };
+      if (won && !MP.deadline && MP.tEff > 0 && rank >= MP.tEff) {
+        MP.deadline = Date.now() + tDurOf(MP.settings) * 1000; MP.timerBy = p.name; MP.timerRank = rank;
+      }
       if (p.prog.done) p.total += p.prog.score;
       checkRoundEnd();
       pushState();
@@ -1978,6 +2058,9 @@
     if (!pair || MP.role !== 'host') { toast('Wikipédia ne répond pas, réessaie.', true); renderLobby(); renderMultiRoundModal(); return; }
     if (!next) { MP.nRounds = custom ? 1 : Number(MP.settings.rounds) || 3; MP.players.forEach((p) => { p.total = 0; }); }
     MP.roundPlayers = MP.players.length;
+    MP.tEff = timerThreshold(MP.settings, MP.roundPlayers);
+    MP.timerBy = ''; MP.timerRank = 0;
+    MP.deadline = MP.tEff === 0 ? Date.now() + 3000 + tDurOf(MP.settings) * 1000 : null; // 3 s de compte à rebours avant le départ
     MP.round = round; MP.pair = pair; MP.phase = 'playing';
     MP.players.forEach((p) => { p.prog = null; });
     broadcastMsg({ t: 'start', pair, round, nRounds: MP.nRounds });
@@ -2013,6 +2096,7 @@
     if (d.t === 'state') {
       if (!Array.isArray(d.players)) return;
       MP.state = d;
+      timerFromState(d);
       recapFromState(d);
       trySubmitMulti();
       if (d.phase === 'final' && !MP.recapSent) { MP.recapSent = true; resendPaths(); }
@@ -2030,6 +2114,7 @@
         if (me && !(me.prog && me.prog.done) && !$('#lobby').hidden) beginMultiRound({ pair: d.pair, round: d.round, nRounds: d.nRounds });
       }
       renderLobby(); renderRace(); renderMultiRoundModal(); renderMultiCard();
+      timeoutFromState(d);
       return;
     }
     if (d.t === 'start' && d.pair) beginMultiRound(d);
@@ -2125,6 +2210,7 @@
     if (!p.prog) return { cls: '', txt: 'en course' };
     if (p.prog.late) return { cls: 'lost', txt: 'arrivé en cours' };
     if (!p.prog.done) return { cls: '', txt: p.prog.clicks + ' clic' + (p.prog.clicks > 1 ? 's' : '') };
+    if (p.prog.timeout) return { cls: 'lost', txt: 'hors temps' };
     if (!p.prog.won) return { cls: 'lost', txt: 'abandon' };
     return { cls: 'won', txt: (p.prog.rank ? (p.prog.rank === 1 ? '1er' : p.prog.rank + 'e') + ' · ' : '') + fmtNum(p.prog.score) + ' pts' };
   }
@@ -2169,14 +2255,14 @@
     for (const p of d.players) { MP.recap.names[p.id] = String(p.name).slice(0, 20); MP.recap.totals[p.id] = Number(p.total) || 0; MP.recap.cos[p.id] = cleanCos(p.cos); }
     if ((d.phase === 'playing' || d.phase === 'roundEnd') && d.pair) {
       const x = recapRound(d.round, d.pair);
-      for (const p of d.players) if (p.prog && p.prog.done && !p.prog.late) x.res[p.id] = { rank: p.prog.rank || 0, score: p.prog.score || 0, won: !!p.prog.won };
+      for (const p of d.players) if (p.prog && p.prog.done && !p.prog.late) x.res[p.id] = { rank: p.prog.rank || 0, score: p.prog.score || 0, won: !!p.prog.won, timeout: !!p.prog.timeout };
     }
     saveRecap();
   }
   function pathItem(name, info, res, isMe, cos) {
     const who = `<b>${nameHtml(name, cos, false)}</b>${isMe ? ' (toi)' : ''}`;
     const metaParts = [];
-    if (res) metaParts.push(res.won ? `${res.rank ? ordinal(res.rank) + ' · ' : ''}${fmtNum(res.score)} pts` : 'abandon');
+    if (res) metaParts.push(res.won ? `${res.rank ? ordinal(res.rank) + ' · ' : ''}${fmtNum(res.score)} pts` : res.timeout ? 'hors temps' : 'abandon');
     if (info && info.won) metaParts.push(`${info.clicks} clic${info.clicks > 1 ? 's' : ''} · ${fmtTime(info.elapsed)}`);
     if (info && !info.won && !res) metaParts.push('abandon');
     const meta = metaParts.length ? ` · <span class="muted">${esc(metaParts.join(' · '))}</span>` : '';
@@ -2223,11 +2309,12 @@
     if (!box) return;
     if (!G || !G.multi || !st || st.phase === 'lobby' || st.phase === 'final') { box.hidden = true; return; }
     box.hidden = false;
-    box.innerHTML = st.players.map((p) => {
+    box.innerHTML = '<span class="race-chip race-timer" id="race-timer" hidden></span>' + st.players.map((p) => {
       const s = statusOf(p);
       const running = !p.offline && (!p.prog || !p.prog.done);
       return `<span class="race-chip ${s.cls}${p.id === MP.myId ? ' me' : ''}">${running ? '<i class="pulse"></i>' : ''}${nameHtml(p.name, cleanCos(p.cos), false)} · ${esc(s.txt)}</span>`;
     }).join('');
+    renderTimer();
   }
 
   function showMultiRound(res) {
@@ -2257,12 +2344,12 @@
     let actions;
     if (isHost) {
       const label = MP.starting ? 'Tirage en cours…' : last ? 'Voir le classement final' : 'Manche suivante';
-      actions = `<button class="btn btn-primary" id="mp-next" type="button" ${MP.starting ? 'disabled' : ''}>${label}${waiting && !MP.starting ? ` (${waiting} encore en course)` : ''}</button>`;
+      actions = `<button class="btn btn-primary" id="mp-next" type="button" ${MP.starting ? 'disabled' : ''}>${label}${waiting && !MP.starting ? ` (${waiting} encore en course)` : ''}</button>${waiting ? '<p class="hint"><span id="mp-wait-timer"></span></p>' : ''}`;
     } else {
-      actions = `<p class="hint">${waiting ? `En attente de ${waiting} joueur${waiting > 1 ? 's' : ''}. ` : ''}L'hôte lance la suite.</p>`;
+      actions = `<p class="hint">${waiting ? `En attente de ${waiting} joueur${waiting > 1 ? 's' : ''}.<span id="mp-wait-timer"></span> ` : ''}L'hôte lance la suite.</p>`;
     }
     box.innerHTML = `
-      <h2>${res.won ? 'Cible atteinte !' : 'Manche abandonnée'}</h2>
+      <h2>${res.won ? 'Cible atteinte !' : res.timeout ? 'Temps écoulé' : 'Manche abandonnée'}</h2>
       <p class="sub">Manche ${st.round + 1}/${st.nRounds} · ${esc(res.start)} → ${esc(res.target)}</p>
       <div class="big-score">${myRound && myRound.done ? fmtNum(myRound.score) : '…'} <small>/ ${fmtNum(MAX_ROUND)}</small></div>
       ${myRound && myRound.won && myRound.rank ? `<p class="sub">${myRound.rank === 1 ? 'Premier arrivé !' : `Arrivé ${myRound.rank}e`} · ${fmtTime(myRound.elapsed)}</p>` : ''}
@@ -2311,12 +2398,20 @@
         <p class="hint">${esc(DIFF_HINT[st.settings.diff] || '')}</p>
         <label class="field-label">Manches</label>
         <div class="seg" id="mp-rounds">${[1, 3, 5].map((v) => `<button type="button" data-v="${v}" aria-pressed="${Number(st.settings.rounds) === v}">${v} manche${v > 1 ? 's' : ''}</button>`).join('')}</div>`}
+        <label class="field-label">Temps limite par manche</label>
+        <div class="seg" id="mp-tdur">${T_DURS.map((v) => `<button type="button" data-v="${v}" aria-pressed="${tDurOf(MP.settings) === v}">${v ? fmtDur(v) : 'Aucun'}</button>`).join('')}</div>
+        ${tDurOf(MP.settings) ? `<label class="field-label">Le chrono démarre</label>
+        <div class="seg" id="mp-tstart">${T_STARTS.map((v) => `<button type="button" data-v="${v}" aria-pressed="${tStartOf(MP.settings) === v}">${v === 0 ? 'Dès le départ' : v === 1 ? '1er arrivé' : v + ' arrivés'}</button>`).join('')}</div>
+        <p class="hint">${(() => { const n = st.players.length; const s = tStartOf(MP.settings); const k = timerThreshold(MP.settings, n);
+          if (k === null) return 'Il faut au moins 2 joueurs pour ce chrono.';
+          return (k !== s ? `Avec ${n} joueurs, le chrono démarrera ${startLabel(k)}. ` : '') + 'Ceux qui ne sont pas arrivés à la fin du temps marquent 0 point pour la manche.'; })()}</p>` : ''}
         ${playing ? '<p class="hint">Une partie est en cours.</p>' : ''}
         <button class="btn btn-primary" id="mp-start" type="button" ${MP.starting || playing ? 'disabled' : ''}>${MP.starting ? 'Tirage en cours…' : st.players.length < 2 ? 'Lancer (en attente d\'amis)' : 'Lancer la partie'}</button>`;
     } else {
       html = `<h2>${final ? 'Partie terminée' : 'En attente'}</h2>
         <p>${final ? 'L\'hôte peut relancer une partie.' : playing ? 'Une manche est en cours : tu rejoindras la suivante.' : 'L\'hôte va lancer la partie.'}</p>
-        <p class="hint">${st.settings.mode === 'custom' ? 'Parcours choisi par l\'hôte · 1 manche' : `Tirage au sort · ${esc(diffTxt)} · ${Number(st.settings.rounds) || 3} manche${Number(st.settings.rounds) > 1 ? 's' : ''}`}</p>`;
+        <p class="hint">${st.settings.mode === 'custom' ? 'Parcours choisi par l\'hôte · 1 manche' : `Tirage au sort · ${esc(diffTxt)} · ${Number(st.settings.rounds) || 3} manche${Number(st.settings.rounds) > 1 ? 's' : ''}`}</p>
+        <p class="hint">Temps limite : ${esc(timerSummary(st.settings, st.players.length))}.</p>`;
     }
     // Le salon se redessine souvent : on garde le champ en cours de saisie et la position du curseur.
     const act = document.activeElement;
@@ -2332,6 +2427,8 @@
       seg('#mp-mode', (v) => { MP.settings.mode = v; pushState(); renderLobby(); });
       seg('#mp-diff', (v) => { MP.settings.diff = v; pushState(); });
       seg('#mp-rounds', (v) => { MP.settings.rounds = Number(v); pushState(); });
+      seg('#mp-tdur', (v) => { MP.settings.tDur = Number(v); pushState(); renderLobby(); });
+      seg('#mp-tstart', (v) => { MP.settings.tStart = Number(v); pushState(); renderLobby(); });
       for (const k of ['start', 'target']) {
         const inp = $('#mp-in-' + k);
         if (inp) inp.addEventListener('input', () => { MP.settings[k] = inp.value; });
