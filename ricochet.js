@@ -1250,7 +1250,7 @@
       <div class="modal-actions">
         <button class="btn btn-primary" id="r-next" type="button">${last ? 'Voir le résultat' : 'Manche suivante'}</button>
         <button class="btn btn-light" id="r-view" type="button">Revoir la page</button>
-        ${last ? '<button class="btn btn-light" id="r-menu" type="button">Menu principal</button>' : ''}
+        ${last ? '<button class="btn btn-light" id="r-menu" type="button">Menu principal</button><button class="btn btn-accent" id="r-again" type="button">Rejouer</button>' : ''}
       </div>`);
     requestAnimationFrame(() => requestAnimationFrame(() => { const bar = document.querySelector('.score-bar i'); if (bar) bar.style.width = pct + '%'; }));
     fillGains('#gains', res.submit);
@@ -1259,6 +1259,8 @@
       if (last) endGame(); else { G.idx++; startRound(); }
     });
     if (last) $('#r-menu').addEventListener('click', () => { closeModal(); endGame(); closeModal(); showScreen('home'); });
+    // Rejouer tout de suite (la partie est enregistrée comme avec « Voir le résultat »)
+    if (last) $('#r-again').addEventListener('click', () => { closeModal(); endGame(); $('#e-again')?.click(); });
     $('#r-view').addEventListener('click', () => {
       closeModal();
       toast('La manche est terminée. Clique sur « Abandonner » pour continuer.');
@@ -1319,6 +1321,7 @@
         <span class="tier-badge"><i style="background:${tierA.color}"></i>${tierA.name}</span>
         ${dailyAlready ? 'Défi du jour déjà joué : cote inchangée' : amicale ? 'Partie amicale : cote inchangée' : `${before} → ${p.rating} (${delta >= 0 ? '+' : ''}${delta})${tierA.name !== tierB.name ? (p.rating > before ? ' · promotion !' : ' · rétrogradation') : ''}`}
       </div>`}
+      ${G.mode === 'daily' ? '<div class="daily-mini" id="daily-mini"><h3>Classement du défi du jour</h3><p class="muted">Chargement…</p></div>' : ''}
       ${G.results.length > 1 ? `<div class="scroll"><table class="rounds-table"><tr><th>#</th><th>Parcours</th><th class="num">Clics</th><th class="num">Temps</th><th class="num">Points</th></tr>${rows}</table></div>` : routeHtml(G.results[0].path, G.results[0].won)}
       <div class="modal-actions">
         <button class="btn btn-accent" id="e-challenge" type="button">Défier un ami</button>
@@ -1335,6 +1338,7 @@
     }
 
     const game = G;
+    if (game.mode === 'daily') dailyMini(Promise.all(game.results.map((r) => r.submit || null)));
     $('#e-share').addEventListener('click', async () => {
       const lines = game.results.map((r) => `${r.won ? '🟦' : '🟥'} ${r.start} → ${r.target} · ${r.won ? r.clicks + ' clics' : 'abandon'} · ${fmtTime(r.elapsed)} · ${fmtNum(r.score)} pts`);
       const txt = `Ricochet ${game.mode === 'daily' ? 'défi du ' + todayKey() : DIFF_LABEL[game.mode]} : ${fmtNum(total)}/${fmtNum(max)}\n${lines.join('\n')}\n${challengeUrl(game, total)}`;
@@ -1359,6 +1363,29 @@
     });
     modalOnClose = () => showScreen('home');
     G = null; R = null;
+  }
+
+  // Fin du défi du jour : ma place et les meilleurs du jour, sans quitter la fenêtre de résultat.
+  function dailyMini(enregistre) {
+    const box = () => $('#daily-mini');
+    enregistre.catch(() => null).then(() => rpc('daily_board', {})).then((l) => {
+      const el = box();
+      if (!el) return;
+      const list = (l || []).sort((a, b) => b.score - a.score || a.elapsed_ms - b.elapsed_ms);
+      const myPseudo = loggedIn() ? ACC.me.pseudo.toLowerCase() : '';
+      const k = list.findIndex((x) => myPseudo && String(x.pseudo).toLowerCase() === myPseudo);
+      const montres = list.map((x, i) => [x, i]).filter(([, i]) => i < 5 || i === k);
+      const ligne = ([x, i]) => `<tr class="${i === k ? 'me' : ''}"><td class="pos">${i + 1}</td><td>${nameHtml(x.pseudo, x.equipped)}</td><td class="num">${x.score ? x.clicks + ' clics' : 'abandon'}</td><td class="num">${fmtTime(x.elapsed_ms)}</td><td class="num"><b>${fmtNum(x.score)}</b></td></tr>`;
+      const place = k >= 0 ? `<p class="daily-place">Tu es <b>${k + 1}${k ? 'e' : 'er'}</b> sur ${list.length} joueur${list.length > 1 ? 's' : ''} aujourd'hui${k === 0 ? ' 🏆' : ''}</p>`
+        : `<p class="muted">${list.length} joueur${list.length > 1 ? 's' : ''} avec un compte aujourd'hui.${loggedIn() ? '' : ' Crée un compte pour apparaître dans ce classement.'}</p>`;
+      el.innerHTML = `<h3>Classement du défi du jour</h3>${place}${list.length ? `<table class="rounds-table">${montres.map(ligne).join('')}</table>` : ''}
+        <button class="btn btn-light btn-sm" id="daily-all" type="button">Tout le classement et les trajets</button>`;
+      $('#daily-all').addEventListener('click', () => {
+        closeModal();
+        $('#seg-board button[data-v="daily"]')?.click();
+        showScreen('board');
+      });
+    }).catch(() => { const el = box(); if (el) el.innerHTML = '<h3>Classement du défi du jour</h3><p class="muted">Classement indisponible pour le moment.</p>'; });
   }
 
   function challengeUrl(game, total) {
