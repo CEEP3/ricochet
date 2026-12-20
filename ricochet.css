@@ -529,3 +529,12 @@ h1, h2, h3 { font-family: "Space Grotesk", Inter, sans-serif; letter-spacing: -.
 .race-chip.race-timer.crit { background: var(--coral); border-color: var(--coral); color: #fff; animation: race-crit 1s infinite; }
 @keyframes race-crit { 50% { opacity: .55; } }
 @media (prefers-reduced-motion: reduce) { .race-chip.race-timer.crit { animation: none; } }
+
+/* Fin du défi du jour : mini classement */
+.daily-mini { margin: 12px 0; padding: 10px 12px; border-radius: 12px; background: rgba(127, 127, 127, 0.08); }
+.daily-mini h3 { margin: 0 0 6px; font-size: 1rem; }
+.daily-mini .daily-place { margin: 0 0 8px; }
+.daily-mini table { width: 100%; margin-bottom: 8px; }
+.daily-mini .btn { width: 100%; }
+.daily-mini tr.me td { background: color-mix(in srgb, var(--blue) 12%, transparent); }
+.daily-mini .pos { width: 2em; color: var(--muted, #888); }
