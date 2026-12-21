@@ -1646,13 +1646,31 @@
   // Chacun signale sa présence toutes les 5 s ; un joueur qui recharge la page retrouve sa place.
   const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   const MAX_PLAYERS = 8;
-  const OFFLINE_DROP_MS = 90000; // un joueur absent plus longtemps quitte le salon
-  const HOST_GONE_MS = 25000; // sans hôte pendant ce délai, le salon est fermé
+  const OFFLINE_DROP_MS = 180000; // un joueur absent plus longtemps quitte le salon
+  const HOST_AWAY_MS = 25000; // sans hôte pendant ce délai, on prévient les joueurs (téléphone en veille, autre appli)
+  const HOST_GONE_MS = 180000; // sans hôte pendant ce délai, le salon est fermé
   const MP = { channel: null, role: null, code: '', myId: '', joined: false, players: [], settings: { diff: 'facile', rounds: 3, tStart: 1, tDur: 60 }, deadline: null, timerBy: '', timerRank: 0, tEff: null, localDeadline: null, timerShownFor: null, phase: 'lobby', round: 0, nRounds: 3, pair: null, state: null, lastRes: null, starting: false, timers: [], hostLastSeen: 0, lostToast: false };
 
   const newCode = () => Array.from({ length: 4 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
   const newId = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
   const inRoom = () => !!(MP.channel && MP.joined);
+
+  // Dans un salon, l'écran du téléphone ne se met pas en veille (sinon l'hôte ou le joueur « disparaît »).
+  let wakeLock = null; let wakeAsked = false;
+  async function keepAwake() {
+    const want = inRoom() && document.visibilityState === 'visible';
+    if (want && !wakeLock && !wakeAsked && navigator.wakeLock) {
+      wakeAsked = true;
+      try {
+        const w = await navigator.wakeLock.request('screen');
+        wakeLock = w;
+        w.addEventListener('release', () => { if (wakeLock === w) wakeLock = null; });
+      } catch { /* refusé (batterie faible) : tant pis */ }
+      wakeAsked = false;
+    } else if (!want && wakeLock) { const w = wakeLock; wakeLock = null; w.release().catch(() => {}); }
+  }
+  setInterval(keepAwake, 3000);
+  document.addEventListener('visibilitychange', keepAwake);
   const sess = {
     get(k) { try { return JSON.parse(sessionStorage.getItem('ricochet:' + k) || 'null'); } catch { return null; } },
     set(k, v) { try { sessionStorage.setItem('ricochet:' + k, JSON.stringify(v)); } catch { /* indisponible */ } },
@@ -1734,7 +1752,12 @@
     ch.seen.set(MP.myId, { at: Date.now(), host: MP.role === 'host' });
     try {
       const recent = await pbList(code, `created>='${pbDate(Date.now() - PRESENCE_MS)}'`, '-created', 100);
-      const last = recent.length ? recent : await pbList(code, '', '-created', 1);
+      let last = recent.some((r) => r.payload && r.payload.h) ? recent : await pbList(code, `created>='${pbDate(Date.now() - HOST_GONE_MS)}'`, '-created', 400);
+      if (MP.channel !== ch) return;
+      // L'hôte était là il y a peu (et n'a pas fermé) : son téléphone est sans doute en veille.
+      const hostRow = last.find((r) => r.payload && r.payload.h);
+      ch.hostRecent = !!hostRow && hostRow.payload.t !== 'closed';
+      if (!last.length) last = await pbList(code, '', '-created', 1); // ancien salon du même code : on repart après lui
       if (MP.channel !== ch) return;
       // Les messages déjà présents ne sont pas rejoués : ils servent seulement à savoir qui est là.
       for (const r of last) { ch.got.set(r.id, r.created); if (r.created > ch.since) ch.since = r.created; }
@@ -1884,9 +1907,12 @@
       const t0 = Date.now();
       const iv = every(() => {
         if (MP.joined || MP.code !== code) { clearInterval(iv); return; }
-        if (Date.now() - t0 > 12000) {
+        const hostHere = presenceList().some((p) => p.host);
+        const wait = MP.channel && MP.channel.hostRecent ? HOST_GONE_MS : 12000;
+        if (wait > 12000 && Date.now() - t0 > 4000) mpStatus('L\'hôte s\'est absenté un instant : tu entreras dès son retour…');
+        if (Date.now() - t0 > wait) {
           clearInterval(iv);
-          toast(presenceList().some((p) => p.host) ? 'L\'hôte ne répond pas. Réessaie.' : 'Salon introuvable : vérifie le code.', true);
+          toast(hostHere ? 'L\'hôte ne répond pas. Réessaie.' : 'Salon introuvable : vérifie le code.', true);
           leaveRoom(); mpStatus('Salon introuvable.');
           return;
         }
@@ -2109,10 +2135,20 @@
       sess.set('mp:' + MP.code, { id: MP.myId, host: false });
       rememberRoomInUrl();
       MP.hostLastSeen = Date.now();
+      let lastTick = Date.now();
       every(() => { // l'hôte a disparu ?
         if (MP.role !== 'guest' || !MP.joined) return;
-        if (presenceList().some((p) => p.host)) MP.hostLastSeen = Date.now();
-        else if (Date.now() - MP.hostLastSeen > HOST_GONE_MS) closedByHost('L\'hôte a quitté le salon.');
+        const now = Date.now();
+        // Notre propre téléphone sort de veille : on laisse le temps de relire les messages.
+        if (now - lastTick > 12000) MP.hostLastSeen = now;
+        lastTick = now;
+        if (presenceList().some((p) => p.host)) {
+          MP.hostLastSeen = now;
+          if (MP.lostToast) { MP.lostToast = false; toast('L\'hôte est de retour.'); }
+        } else if (now - MP.hostLastSeen > HOST_AWAY_MS && !MP.lostToast) {
+          MP.lostToast = true; toast('L\'hôte s\'est absenté (téléphone en veille ou autre appli) : on l\'attend…', true);
+        }
+        if (now - MP.hostLastSeen > HOST_GONE_MS) closedByHost('L\'hôte a quitté le salon.');
       }, 5000);
       renderMultiCard(); showScreen('lobby');
       return;
@@ -2123,6 +2159,8 @@
     if (d.t === 'state') {
       if (!Array.isArray(d.players)) return;
       MP.state = d;
+      // Absent trop longtemps, l'hôte nous a retirés : on se représente.
+      if (MP.role === 'guest' && !d.players.some((p) => p.id === MP.myId)) sendHello();
       timerFromState(d);
       recapFromState(d);
       trySubmitMulti();
