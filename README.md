@@ -9,7 +9,7 @@ Jeu dans le navigateur : relier une page Wikipédia de départ à une page cible
 
 ## Modes
 
-- **Partie rapide** : facile (deux articles connus), normal (départ au hasard dans tout Wikipédia), expert (départ et cible au hasard) ; 1, 3 ou 5 manches.
+- **Partie rapide** : facile (deux articles connus, tirés parmi environ 2 100), normal (départ au hasard dans tout Wikipédia), expert (départ et cible au hasard) ; 1, 3 ou 5 manches.
 - **Défi du jour** : le même parcours pour tout le monde, départ tiré de la une de Wikipédia. Seule la première tentative compte pour la cote.
 - **Multijoueur** : un joueur crée un salon et partage son code (4 caractères) ou le lien. Jusqu'à 8 joueurs partent en même temps du même article vers la même cible et voient la progression des autres en direct. Classement par manche et classement final. Les messages du salon passent par le serveur de la maison (PocketBase, en direct, avec une lecture régulière en secours) : ça fonctionne sur tous les réseaux, et un joueur ou l'hôte qui recharge sa page retrouve sa place.
 - **Temps limite (multijoueur)** : l'hôte choisit une durée (aucune, 30 s, 1, 2, 3, 5 ou 10 min ; 1 min par défaut) et quand le chrono démarre : dès le départ, ou quand le 1er, 2 ou 3 joueurs ont trouvé (le 1er par défaut). À zéro, ceux qui ne sont pas arrivés sont « hors temps » : 0 point pour la manche, comme un abandon. Il reste toujours au moins un joueur à minuter (« 3 ont trouvé » à 3 joueurs devient « 2 ont trouvé »). L'hôte est l'arbitre, comme pour les places : il garde l'heure de fin, et recharger sa page ne fait pas gagner de temps. Les chargements de pages comptent dans ce temps (pas dans le score).
