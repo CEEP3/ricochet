@@ -59,7 +59,8 @@
   const NUIT = 'de 3 h à 12 h 30';
 
   // Articles connus servant aux tirages "faciles", aux cibles et au défi du jour.
-  const POOL = [
+  // La première liste, telle quelle : le défi du jour s'en sert jusqu'au 23/12/2026 (voir dailyPool).
+  const POOL_BASE = [
     'France', 'Astéroïde', 'Paris', 'Tour Eiffel', 'Lune', 'Soleil', 'Mars (planète)', 'Jupiter (planète)',
     'Saturne (planète)', 'Trou noir', 'Big Bang', 'Voie lactée', 'Albert Einstein', 'Isaac Newton', 'Marie Curie',
     'Charles Darwin', 'Léonard de Vinci', 'La Joconde', 'Wolfgang Amadeus Mozart', 'Ludwig van Beethoven',
@@ -82,6 +83,275 @@
     'Philosophie', 'Démocratie', 'Euro', 'Union européenne', 'Organisation des Nations unies', 'Arc-en-ciel',
     'Pirate', 'Château fort', 'Robot', 'Opéra', 'Violon', 'Piano',
   ];
+
+  // La grande liste, par thème : titres exacts de Wikipédia, séparés par « | », vérifiés le 22/12/2026 (l'article
+  // existe, n'est pas une page d'homonymie, et au moins 100 pages y mènent : une cible doit pouvoir s'atteindre).
+  const POOL_PLUS = [
+    // Écrans
+    `Le Roi lion|La Reine des neiges|Blanche-Neige et les Sept Nains|Aladdin (film, 1992)|Toy Story|Le Monde de Nemo|
+    Ratatouille (film)|Shrek (film)|Moi, moche et méchant|Les Minions|L'Âge de glace|Kirikou et la Sorcière|
+    Titanic (film, 1997)|Avatar (film, 2009)|Jurassic Park|Les Dents de la mer|E.T., l'extra-terrestre|
+    Retour vers le futur|Indiana Jones|Matrix (film)|Inception|Interstellar|Gladiator (film, 2000)|Forrest Gump|
+    Pulp Fiction|Le Parrain (film)|Fight Club (film)|Terminator|Alien (film)|Rocky (film)|Rambo (film, 1982)|
+    James Bond|Mission impossible (film)|Fast and Furious|Pirates des Caraïbes|Batman|Superman|Spider-Man|
+    Iron Man (comics)|Hulk|Thor (comics)|Captain America|Wonder Woman|Joker (personnage)|X-Men|Deadpool|
+    Marvel Comics|Univers cinématographique Marvel|Anakin Skywalker|Luke Skywalker|Yoda|Les Visiteurs (film, 1993)|
+    Intouchables (film)|Bienvenue chez les Ch'tis|Astérix et Obélix : Mission Cléopâtre|La Grande Vadrouille|
+    Les Tontons flingueurs|Le père Noël est une ordure (film)|Les Bronzés|Taxi (film, 1998)|
+    Le Fabuleux Destin d'Amélie Poulain|Les Choristes (film)|Le Grand Bleu|Le Cinquième Élément|Léon (film)|
+    OSS 117 : Le Caire, nid d'espions|Kaamelott|Un gars, une fille (série télévisée française)|Plus belle la vie|
+    H (série télévisée)|Lupin (série télévisée, 2021)|Le Bureau des légendes|Game of Thrones|Breaking Bad|Friends|
+    Les Simpson|South Park|Stranger Things|La casa de papel|Squid Game|The Walking Dead (série télévisée)|
+    Peaky Blinders (série télévisée)|Dr House|Sherlock (série télévisée)|Doctor Who|Columbo|Mr Bean|
+    The Office (série télévisée, 2005)|How I Met Your Mother|The Big Bang Theory|Prison Break (série télévisée)|
+    Lost : Les Disparus|Vikings (série télévisée)|The Crown (série télévisée)|Mercredi (série télévisée)|
+    Barbie (film)|Dune (film, 2021)|Koh-Lanta|Star Academy (France)|The Voice : La Plus Belle Voix|
+    Concours Eurovision de la chanson|Questions pour un champion|Fort Boyard (jeu télévisé)|Top Chef|
+    L'amour est dans le pré|Netflix|Disney+|YouTube|Twitch|TikTok|Instagram|Facebook|Snapchat|WhatsApp|Discord|
+    Google|Canal+|TF1|France 2|M6|Hollywood|Festival de Cannes|Oscars du cinéma|César du cinéma|Walt Disney|
+    The Walt Disney Company|Pixar Animation Studios|Studio Ghibli|Hayao Miyazaki|Mon voisin Totoro|
+    Le Voyage de Chihiro|Mickey Mouse|Donald Duck|Bob l'éponge|Scooby-Doo|Tom et Jerry|Bugs Bunny|Peppa Pig|
+    Les Schtroumpfs|Miraculous : Les Aventures de Ladybug et Chat Noir|Dragon Ball|Dragon Ball Z|One Piece|Naruto|
+    L'Attaque des Titans|Death Note|Demon Slayer|Saint Seiya|Olive et Tom|Totally Spies!|Titeuf|Lucky Luke|
+    Gaston Lagaffe|Spirou|Largo Winch|Boule et Bill|Le Petit Spirou|Garfield (bande dessinée)|Snoopy|Obélix|Idéfix|
+    Capitaine Haddock|Milou|Persepolis (bande dessinée)|Manga|Anime|Louis de Funès|Bourvil|Jean Dujardin|Omar Sy|
+    Gad Elmaleh|Jamel Debbouze|Florence Foresti|Coluche|Pierre Desproges|Raymond Devos|Gérard Depardieu|Jean Reno|
+    Jean-Paul Belmondo|Alain Delon|Brigitte Bardot|Catherine Deneuve|Marion Cotillard|Sophie Marceau|Vincent Cassel|
+    Christian Clavier|Dany Boon|Romy Schneider|Lino Ventura|Jean Gabin|Fernandel|Alexandre Astier|Alain Chabat|
+    Leonardo DiCaprio|Brad Pitt|Angelina Jolie|Johnny Depp|Tom Cruise|Tom Hanks|Will Smith|Keanu Reeves|
+    Morgan Freeman|Scarlett Johansson|Emma Watson|Daniel Radcliffe|Natalie Portman|Julia Roberts|
+    Arnold Schwarzenegger|Sylvester Stallone|Bruce Willis|Harrison Ford|Clint Eastwood|Robert De Niro|Al Pacino|
+    Ryan Reynolds|Dwayne Johnson|Jackie Chan|Bruce Lee|Jim Carrey|Robin Williams|Marilyn Monroe|Audrey Hepburn|
+    Charlie Chaplin|Steven Spielberg|George Lucas|James Cameron|Christopher Nolan|Quentin Tarantino|Stanley Kubrick|
+    Alfred Hitchcock|Tim Burton|Martin Scorsese|Luc Besson|François Truffaut|Jean-Luc Godard|Agnès Varda|
+    Auguste et Louis Lumière|Georges Méliès|Le Voyage dans la Lune|King Kong|Godzilla|Zorro|Tarzan|Dracula|
+    Frankenstein ou le Prométhée moderne|Zombie|Vampire|Lycanthrope|Père Noël|Fantôme|Sorcellerie|Licorne|
+    Dragon oriental|Sirène (mythologie grecque)|Yéti|Bigfoot|Monstre du loch Ness`,
+    // Jeux
+    `Super Mario|Mario (personnage)|Mario Kart|The Legend of Zelda|Pac-Man|Tetris|Sonic|Pikachu|Fortnite|
+    Grand Theft Auto V|Grand Theft Auto|Call of Duty|League of Legends|World of Warcraft|Counter-Strike|
+    Animal Crossing|Les Sims|Assassin's Creed|The Elder Scrolls V: Skyrim|Red Dead Redemption II|God of War|
+    Resident Evil|Final Fantasy|Street Fighter (série de jeux vidéo)|Mortal Kombat|Super Smash Bros.|Lara Croft|
+    Tomb Raider|Rayman (série de jeux vidéo)|Lapins crétins|Roblox|Rocket League|Overwatch|Pokémon Go|
+    Donkey Kong (personnage)|Kirby (série de jeux vidéo)|Crash Bandicoot|Elden Ring|Portal (jeu vidéo)|Half-Life|
+    Doom (jeu vidéo, 1993)|Space Invaders|Pong|Nintendo|Nintendo Switch|Wii|Game Boy|PlayStation|PlayStation 5|Sega|
+    Ubisoft|Sony|Steam|Jeu vidéo|Esport|Shigeru Miyamoto|Monopoly|Scrabble|Cluedo|Uno|Donjons et Dragons|
+    Magic : L'Assemblée|Yu-Gi-Oh!|Poker|Belote|Tarot français|Dames|Go (jeu)|Sudoku|Mots croisés|Puzzle|Rubik's Cube|
+    Lego|Playmobil|Barbie (poupée)|Dominos (jeu)|Jeu de société|Pétanque|Billard|Fléchettes|Bowling|Flipper|
+    Baby-foot|Loto|Casino (lieu)|Yo-yo|Cerf-volant|Fête foraine|Grande roue|Montagnes russes`,
+    // Musique
+    `Johnny Hallyday|Jean-Jacques Goldman|Céline Dion|Édith Piaf|Charles Aznavour|Jacques Brel|Georges Brassens|
+    Serge Gainsbourg|Claude François|Dalida|Michel Sardou|Francis Cabrel|Renaud|Mylène Farmer|Daft Punk|David Guetta|
+    Indochine (groupe)|Téléphone (groupe)|Noir Désir|Stromae|Angèle (chanteuse)|Aya Nakamura|Jul (rappeur)|Booba|
+    PNL (groupe)|IAM|Suprême NTM|MC Solaar|Orelsan|Nekfeu|Soprano (rappeur)|Gims|Vianney|Zaz (chanteuse)|
+    Patrick Bruel|Florent Pagny|Alain Souchon|Jacques Dutronc|Françoise Hardy|France Gall|Michel Berger|
+    Véronique Sanson|Michel Polnareff|Joe Dassin|Gilbert Bécaud|Charles Trenet|Henri Salvador|Barbara|
+    Gilles Vigneault|Eddy Mitchell|Les Enfoirés|Manu Chao|Christophe Maé|Clara Luciani|Elvis Presley|Bob Marley|
+    Madonna|Rihanna|Beyoncé|Taylor Swift|Lady Gaga|Ed Sheeran|Adele|Billie Eilish|Eminem|Snoop Dogg|Drake (rappeur)|
+    Kanye West|Jay-Z|Bruno Mars|Justin Bieber|Shakira|Britney Spears|Mariah Carey|Whitney Houston|Amy Winehouse|
+    David Bowie|Freddie Mercury|Queen|The Rolling Stones|Led Zeppelin|Pink Floyd|AC/DC|Nirvana (groupe)|Metallica|U2|
+    Coldplay|Red Hot Chili Peppers|Guns N' Roses|Iron Maiden|Deep Purple|The Doors|Jimi Hendrix|Bob Dylan|
+    John Lennon|Paul McCartney|Mick Jagger|Elton John|Sting|Phil Collins|Stevie Wonder|Ray Charles|Louis Armstrong|
+    Frank Sinatra|Prince (musicien)|ABBA|Bee Gees|BTS (groupe)|Gorillaz|Radiohead|Muse (groupe)|Linkin Park|
+    Rammstein|Depeche Mode|The Police|Bohemian Rhapsody|Thriller (album)|La Marseillaise|Rap|Rock|Reggae|Techno|
+    Musique électronique|Metal|Blues|Punk rock|Disco|Salsa|Tango (danse)|Valse|Hip-hop|Flamenco|Breakdance|Danse|
+    Ballet|Guitare|Guitare électrique|Batterie (instrument)|Accordéon|Flûte à bec|Harmonica|Saxophone|Trompette|
+    Ukulélé|Harpe|Cornemuse|Triangle (instrument)|Karaoké|Festival de Woodstock|Opéra Garnier|Philharmonie de Paris|
+    Fête de la musique`,
+    // Sport
+    `Kylian Mbappé|Lionel Messi|Cristiano Ronaldo|Zinédine Zidane|Neymar|Antoine Griezmann|Thierry Henry|
+    Michel Platini|Didier Deschamps|Diego Maradona|Pelé|Ronaldinho|David Beckham|Erling Haaland|Karim Benzema|
+    N'Golo Kanté|Olivier Giroud|Paul Pogba|Éric Cantona|Fabien Barthez|Paris Saint-Germain Football Club|
+    Olympique de Marseille|Olympique lyonnais|Association sportive de Saint-Étienne|Racing Club de Lens|
+    Real Madrid Club de Fútbol|FC Barcelone (football)|Manchester United Football Club|Liverpool Football Club|
+    Équipe de France de football|Coupe du monde de football|Coupe du monde de football 1998|
+    Coupe du monde de football 2018|Ligue des champions de l'UEFA|Championnat d'Europe de football|Ballon d'or|
+    Stade de France|Rafael Nadal|Roger Federer|Novak Djokovic|Serena Williams|Yannick Noah|
+    Internationaux de France de tennis|Tournoi de Wimbledon|Antoine Dupont|Sébastien Chabal|Jonah Lomu|
+    Stade toulousain|Tournoi des Six Nations|Coupe du monde de rugby à XV|Teddy Riner|Tony Parker|Michael Jordan|
+    LeBron James|Kobe Bryant|Stephen Curry|National Basketball Association|Usain Bolt|Michael Phelps|Laure Manaudou|
+    Mohamed Ali|Mike Tyson|Lewis Hamilton|Michael Schumacher|Ayrton Senna|Alain Prost|Max Verstappen|Sébastien Loeb|
+    24 Heures du Mans|Rallye Dakar|Scuderia Ferrari|Bernard Hinault|Eddy Merckx|Lance Armstrong|Tadej Pogačar|
+    Raymond Poulidor|Tony Hawk|Martin Fourcade|Renaud Lavillenie|Simone Biles|Jeux olympiques d'été de 2024|
+    Jeux olympiques d'hiver|Jeux paralympiques|Handball|Volley-ball|Badminton|Tennis de table|Judo|Karaté|
+    Boxe anglaise|Escrime|Natation|Plongée sous-marine|Surf|Skateboard|Snowboard|Ski alpin|Patinage artistique|
+    Hockey sur glace|Curling|Golf|Équitation|Escalade|Gymnastique artistique|Athlétisme|Marathon (sport)|Triathlon|
+    Cyclisme|Vélo tout-terrain|Football américain|Baseball|Cricket|Water-polo|Aviron (sport)|Nautisme (voile)|
+    Vendée Globe|Parachutisme|Saut à l'élastique|Parkour|Sumo|Musculation|Yoga|Alpinisme|Randonnée pédestre|
+    Tir à l'arc|Catch|Pentathlon moderne|Haka`,
+    // Cuisine
+    `Baguette (pain)|Pain|Crêpe|Galette de sarrasin|Raclette|Fondue savoyarde|Tartiflette|Bouillabaisse|Cassoulet|
+    Choucroute|Ratatouille|Bœuf bourguignon|Pot-au-feu|Foie gras|Escargot|Huître|Frite|Hamburger|Kebab|Taco|Sandwich|
+    Hot-dog|Couscous|Paella|Tajine|Lasagnes|Spaghetti|Pâtes alimentaires|Risotto|Gnocchi|Rāmen|Curry|Riz|Tiramisu|
+    Crème brûlée|Macaron|Éclair (pâtisserie)|Galette des rois|Bûche de Noël|Gaufre|Beignet|Donut|Cookie (cuisine)|
+    Brownie|Pain au chocolat|Kouign-amann|Cannelé|Crème glacée|Bonbon|Réglisse|Nougat|Caramel|Miel|Confiture|Nutella|
+    Beurre|Lait|Yaourt|Œuf (aliment)|Camembert (fromage)|Roquefort (fromage)|Comté (fromage)|Emmental|Mozzarella|
+    Parmigiano Reggiano|Reblochon|Saucisson|Jambon|Merguez|Poulet|Saumon|Thon|Crevette|Homard|Crabe|Caviar|
+    Truffe (champignon)|Pomme|Banane|Orange (fruit)|Citron|Fraise|Framboise|Cerise|Pêche (fruit)|Abricot|Poire|
+    Raisin|Pastèque|Melon (plante)|Ananas|Mangue|Kiwi|Avocat (fruit)|Noix de coco|Datte|Figue|Grenade (fruit)|
+    Noisette|Amande|Cacahuète|Pistache|Châtaigne|Carotte|Oignon|Ail cultivé|Poireau|Chou commun|Brocoli|Chou-fleur|
+    Épinard|Haricot vert|Petit pois|Lentille cultivée|Courgette|Aubergine|Poivron|Concombre|Radis|Betterave|Potiron|
+    Citrouille|Asperge|Artichaut|Maïs|Blé|Sel alimentaire|Sucre|Poivre|Piment|Cannelle|Vanille|Basilic (plante)|
+    Persil|Menthe|Safran (épice)|Moutarde (condiment)|Mayonnaise|Ketchup|Vinaigre|Huile d'olive|Bière|
+    Champagne (AOC)|Cidre|Pastis|Whisky|Vodka|Rhum|Cognac (eau-de-vie)|Calvados (eau-de-vie)|Coca-Cola|Orangina|
+    Limonade|Thé|McDonald's|Burger King|Kentucky Fried Chicken|Starbucks|Guide Michelin|Paul Bocuse|
+    Philippe Etchebest|Cyril Lignac|Restaurant|Pique-nique|Barbecue|Végétarisme|Véganisme`,
+    // France
+    `Marseille|Lyon|Toulouse|Nice|Nantes|Montpellier|Strasbourg|Bordeaux|Lille|Rennes|Reims|Le Havre|Saint-Étienne|
+    Toulon|Grenoble|Dijon|Angers|Nîmes|Brest|Le Mans|Clermont-Ferrand|Tours|Limoges|Amiens|Metz|Perpignan|Besançon|
+    Orléans|Rouen|Mulhouse|Caen|Nancy|Avignon|Cannes|Saint-Tropez|Saint-Malo|La Rochelle|Biarritz|Carcassonne|
+    Lourdes|Colmar|Annecy|Chamonix-Mont-Blanc|Versailles|Ajaccio|Bastia|Bretagne|Normandie|Alsace|Corse|Provence|
+    Auvergne|Occitanie (région administrative)|Duché de Bourgogne|Savoie|Pays basque|Île-de-France|Guadeloupe|
+    Martinique|La Réunion|Mayotte|Guyane|Nouvelle-Calédonie|Polynésie française|Tahiti|Bora-Bora|
+    Saint-Pierre-et-Miquelon|Mont Saint-Michel|Arc de triomphe de l'Étoile|Avenue des Champs-Élysées|Musée du Louvre|
+    Musée d'Orsay|Centre national d'art et de culture Georges-Pompidou|Basilique du Sacré-Cœur de Montmartre|
+    Montmartre|Moulin-Rouge|Panthéon (Paris)|Hôtel des Invalides|Place de la Concorde|Jardin du Luxembourg|
+    Catacombes de Paris|Métro de Paris|Cimetière du Père-Lachaise|Grand Paris|Seine|Loire|Rhône|Garonne|Alpes|
+    Pyrénées|Massif central|Massif du Jura|Massif des Vosges|Côte d'Azur|Camargue|Dune du Pilat|Gorges du Verdon|
+    Viaduc de Millau|Pont du Gard|Château de Chambord|Château de Chenonceau|Château de Fontainebleau|
+    Cité de Carcassonne|Arènes de Nîmes|Futuroscope|Puy du Fou|Parc Astérix|Disneyland Paris|Puy de Dôme|
+    Piton de la Fournaise|Grotte de Lascaux|Alignements de Carnac|Tour Montparnasse|La Défense|TGV|
+    Société nationale des chemins de fer français|Airbus Commercial Aircraft|Renault Group|Peugeot|Citroën|
+    Citroën 2 CV|Michelin|Carrefour (enseigne)|Décathlon|Ikea|La Poste (entreprise française)|Baccalauréat en France|
+    Fête nationale française|Marianne|Coq gaulois|Drapeau de la France|Palais de l'Élysée|
+    Assemblée nationale (France)|François Mitterrand|Jacques Chirac|Valéry Giscard d'Estaing|Georges Pompidou|
+    Nicolas Sarkozy|François Hollande|Emmanuel Macron|Simone Veil|Jean Moulin|Abbé Pierre|Jules Ferry|Jean Jaurès|
+    Vercingétorix|Clovis Ier|Charlemagne|François Ier (roi de France)|Henri IV (roi de France)|Louis XVI|
+    Marie-Antoinette d'Autriche|Joséphine de Beauharnais|Maximilien de Robespierre|Prise de la Bastille|Guillotine|
+    Mai 68|Appel du 18 Juin|Débarquement de Normandie|Commune de Paris|Affaire Dreyfus|Guerre de Cent Ans|
+    Bataille de Waterloo|Siège d'Alésia|Bataille d'Austerlitz|Bataille de Verdun|Gaule|Gaulois (peuples)|
+    Mousquetaire|Thomas Pesquet|Jacques-Yves Cousteau|Louis Pasteur|Gustave Eiffel|Louis Braille|Coco Chanel|
+    Christian Dior|Louis Vuitton Malletier|Hermès International|L'Oréal`,
+    // Livres
+    `Jean de La Fontaine|Charles Perrault|Jules Verne|Alexandre Dumas|Émile Zola|Honoré de Balzac|Gustave Flaubert|
+    Guy de Maupassant|Charles Baudelaire|Arthur Rimbaud|Paul Verlaine|Voltaire|Jean-Jacques Rousseau|Denis Diderot|
+    Montesquieu|Jean Racine|Pierre Corneille|François Rabelais|Michel de Montaigne|Marcel Proust|Albert Camus|
+    Jean-Paul Sartre|Simone de Beauvoir|Antoine de Saint-Exupéry|Le Petit Prince|Marcel Pagnol|Jacques Prévert|
+    Boris Vian|Raymond Queneau|Colette|George Sand|Hergé|René Goscinny|Albert Uderzo|Le Comte de Monte-Cristo|
+    Les Trois Mousquetaires|Vingt Mille Lieues sous les mers|Le Tour du monde en quatre-vingts jours|
+    Notre-Dame de Paris (roman)|Germinal (roman)|Bel-Ami|Madame Bovary|L'Étranger|La Peste|Candide|
+    Cyrano de Bergerac (Rostand)|L'Avare|Le Bourgeois gentilhomme|Le Malade imaginaire|Le Tartuffe ou l'Imposteur|
+    Les Fleurs du mal|Le Petit Chaperon rouge|Le Maître chat ou le Chat botté|Cendrillon|La Belle au bois dormant|
+    La Barbe bleue|Le Petit Poucet|Pinocchio|Peter Pan|Les Aventures d'Alice au pays des merveilles|Hansel et Gretel|
+    La Petite Sirène|Le Vilain Petit Canard|Les Mille et Une Nuits|Robin des Bois|Roi Arthur|Merlin|Excalibur|
+    Lancelot du Lac|Don Quichotte|Roméo et Juliette|Hamlet|Macbeth (Shakespeare)|Sherlock Holmes|Hercule Poirot|
+    Agatha Christie|Arthur Conan Doyle|Arsène Lupin|Commissaire Maigret|Stephen King|Ça (roman)|J. R. R. Tolkien|
+    Le Hobbit|Gandalf|Gollum|J. K. Rowling|Voldemort|Hermione Granger|Poudlard|Quidditch|Twilight|
+    Hunger Games (film)|Le Monde de Narnia|1984 (roman)|George Orwell|La Ferme des animaux|Le Meilleur des mondes|
+    Fahrenheit 451|Dune (roman)|Isaac Asimov|H. P. Lovecraft|Edgar Allan Poe|Mark Twain|Ernest Hemingway|
+    Charles Dickens|Oscar Wilde|Jane Austen|Orgueil et Préjugés|Moby-Dick|L'Île au trésor|Robinson Crusoé|
+    Le Livre de la jungle|Da Vinci Code|Roald Dahl|Charlie et la Chocolaterie|Franz Kafka|Fiodor Dostoïevski|
+    Léon Tolstoï|Guerre et Paix|Homère|Iliade|Odyssée|Bible|Coran|Le Petit Nicolas|Le Journal d'Anne Frank|
+    Anne Frank|Amélie Nothomb|Michel Houellebecq|Marc Levy|Fred Vargas|Bernard Werber|Prix Goncourt|Prix Nobel|
+    Académie française|Dictionnaire|Wikipédia|Livre Guinness des records`,
+    // Quotidien
+    `Parapluie|Lunettes|Montre (horlogerie)|Horloge|Stylo à bille|Crayon|Papier|Marteau (outil)|Serrure|Savon|
+    Shampooing|Parfum|Miroir|Chaise|Lit (mobilier)|Canapé|Réfrigérateur|Lave-linge|Four à micro-ondes|Aspirateur|
+    Fourchette|Cuillère|Couteau suisse|Bouteille|Bougie|Allumette|Briquet|Lampe à incandescence|Télévision|
+    Télécommande|Appareil photographique|Microphone|Casque audio|Smartphone|IPhone|Short Message Service|Émoji|
+    Selfie|Clé USB|Souris (informatique)|Clavier d'ordinateur|Imprimante|Code-barres|Code QR|Carte de paiement|
+    Pièce de monnaie|Billet de banque|Timbre postal|Carte postale|Pantalon en jeans|Tee-shirt|Cravate|Chapeau|
+    Chaussette|Chaussure|Bikini (vêtement)|Kilt|Béret|Fermeture éclair|Bouton (couture)|Tatouage|Piercing|Barbe|
+    Moustache|Perruque|Maquillage|Coiffure|Vélo|Trottinette|Moto|Voiture électrique|Tesla (automobile)|
+    Ferrari (entreprise)|Porsche|Lamborghini|BMW|Mercedes-Benz|Volkswagen Coccinelle|Ford T|Autobus|Tramway|Métro|
+    Taxi|Camion|Tracteur agricole|Ambulance|Pompier|Hélicoptère|Montgolfière|Ballon dirigeable|Planeur|
+    Concorde (avion)|Sous-marin|Paquebot|Voilier|Radeau|Gondole|Téléphérique|Ascenseur|Escalier mécanique|Autoroute|
+    Feu de circulation|Passage piéton|Pont|Tunnel|Tunnel sous la Manche|Phare|Moulin à vent|Barrage|Éolienne|Igloo|
+    Tipi|Gratte-ciel|École|Université|Hôpital|Pharmacie|Prison|Bibliothèque|Musée|Parc zoologique|Cirque|Clown|
+    Illusionnisme|Harry Houdini|Marionnette|Photographie|Noël|Pâques|Halloween|Carnaval|Saint-Valentin|
+    Poisson d'avril|Jour de l'an|Nouvel An chinois|Anniversaire|Mariage|Feu d'artifice|Sapin de Noël|Poupée|
+    Ours en peluche|Camping|Hôtel|Vacances|Plage|Sieste|Rêve|Cauchemar|Somnambulisme|Rire|Amour|Bâillement|Hoquet|
+    Éternuement|Migraine|Rhume|Grippe|Allergie|Vertige|Bronzage|Superstition|Astrologie populaire|Vendredi treize|
+    Fer à cheval`,
+    // Nature
+    `Tigre|Léopard|Jaguar|Guépard|Renard roux|Ours blanc|Ours brun|Girafe|Zèbre|Rhinocéros|Gorille|Chimpanzé|
+    Orang-outan|Singe|Paresseux|Koala|Kangourou|Diable de Tasmanie|Wombat|Tatou|Fourmilier|Raton laveur|Marmotte|
+    Écureuil|Hérisson|Taupe|Blaireau européen|Sanglier|Cerf élaphe|Chevreuil|Chamois|Lama (animal)|Alpaga|Dromadaire|
+    Vache|Taureau|Cheval|Âne|Poney|Mouton|Chèvre|Porc|Lapin|Lièvre|Hamster|Souris|Rat|Baleine bleue|Orque|Dauphin|
+    Morse (animal)|Lamantin|Grand requin blanc|Pieuvre|Calmar géant|Méduse (animal)|Étoile de mer|
+    Hippocampe (poisson)|Poisson-clown|Piranha|Anguille|Corail|Crocodile|Alligator|Tortue|Dragon de Komodo|Cobra|
+    Grenouille|Crapaud|Axolotl|Aigle|Aigle royal|Faucon pèlerin|Hibou|Chouette|Vautour|Corbeau|Pie bavarde|Perroquet|
+    Toucan|Flamant rose|Cygne|Canard|Oie|Coq|Poule|Paon|Autruche|Moineau|Hirondelle|Mésange|Rouge-gorge familier|
+    Colibri|Pélican|Mouette|Cigogne|Héron|Dodo (oiseau)|Fourmi|Guêpe|Moustique|Mouche|Mante religieuse|Limace|
+    Mammouth|Mammouth laineux|Triceratops|Velociraptor|Diplodocus|Stegosaurus|Mégalodon|Fossile|Berger allemand|
+    Labrador retriever|Caniche|Chihuahua (chien)|Bouledogue|Dalmatien|Husky de Sibérie|Golden retriever|
+    Siamois (chat)|Maine coon|Sphynx|Rose (fleur)|Tulipe|Tournesol|Pissenlit|Coquelicot|Lavande|Muguet de mai|Bambou|
+    Chêne|Sapin|Olivier|Platane|Baobab africain|Séquoia géant|Bonsaï|Plante carnivore|Ortie|Champignon|
+    Amanite tue-mouches|Algue|Forêt|Désert|Jungle|Forêt amazonienne|Grande Barrière de corail|Grand Canyon|
+    Chutes du Niagara|Kilimandjaro|Vésuve|Etna|Fosse des Mariannes|Aurore polaire|Foudre|Tonnerre|Tornade|
+    Cyclone tropical|Neige|Grêle|Brouillard|Pluie|Nuage|Avalanche|Tsunami|Canicule|Marée|Banquise|Iceberg|Glacier|
+    Oasis|Geyser|Grotte|Stalactite|Printemps|Été|Automne|Hiver`,
+    // Monde
+    `États-Unis|Royaume-Uni|Allemagne|Espagne|Italie|Belgique|Suisse|Luxembourg|Pays-Bas|Portugal|Irlande (pays)|
+    Écosse|Norvège|Suède|Finlande|Danemark|Pologne|Russie|Ukraine|Grèce|Turquie|Croatie|Autriche|Hongrie|Tchéquie|
+    Roumanie|Bulgarie|Monaco|Vatican|Andorre|Maroc|Algérie|Tunisie|Sénégal|Côte d'Ivoire|Cameroun|Mali|Madagascar|
+    Afrique du Sud|Kenya|République démocratique du Congo|Nigeria|Éthiopie|Mexique|Argentine|Chili|Pérou|Colombie|
+    Venezuela|Cuba|Haïti|Jamaïque|Québec|Corée du Nord|Corée du Sud|Vietnam|Thaïlande|Cambodge|Indonésie|Philippines|
+    Mongolie|Népal|Afghanistan|Iran|Irak|Israël|Palestine (État)|Liban|Arabie saoudite|Émirats arabes unis|Qatar|
+    Nouvelle-Zélande|Groenland|Tibet|Hawaï|Californie|Texas|Floride|Alaska|Los Angeles|Las Vegas|San Francisco|
+    Chicago|Miami|Washington (district de Columbia)|Montréal|Québec (ville)|Rio de Janeiro|Mexico|Buenos Aires|
+    Berlin|Munich|Madrid|Barcelone|Lisbonne|Bruxelles|Genève|Amsterdam|Vienne (Autriche)|Prague|Budapest|Moscou|
+    Saint-Pétersbourg|Athènes|Istanbul|Jérusalem|Le Caire|Marrakech|Dakar|Dubaï (ville)|Bombay|Bangkok|Hong Kong|
+    Pékin|Shanghai|Singapour|Séoul|Sydney|Naples|Milan|Florence|Pise|Pompéi|Colisée|Tour de Pise|Fontaine de Trevi|
+    Chapelle Sixtine|Sagrada Família|Alhambra (Grenade)|Big Ben|Tower Bridge|Palais de Buckingham|Stonehenge|
+    Acropole d'Athènes|Parthénon|Mur de Berlin|Porte de Brandebourg|Atomium|Manneken-Pis|Place Rouge|
+    Kremlin de Moscou|Transsibérien|Taj Mahal|Angkor Vat|Pétra|Burj Khalifa|Machu Picchu|Île de Pâques|Moaï|
+    Chichén Itzá|Statue du Christ Rédempteur|Empire State Building|World Trade Center|Pont du Golden Gate|
+    Pont de Brooklyn|Times Square|Central Park|Mont Rushmore|Maison-Blanche|U.S. Route 66|Opéra de Sydney|Mont Fuji|
+    Cité interdite|Armée de terre cuite|Sphinx de Gizeh|Sept Merveilles du monde|Canal de Panama|Canal de Suez|
+    Triangle des Bermudes|Zone 51|Tchernobyl|Atlantide|Pôle Nord|Pôle Sud|Équateur terrestre|Mer Morte|
+    Mer Méditerranée|Océan Indien|Océan Arctique|Océan Austral|Manche (mer)|Nil|Gange|Mississippi (fleuve)|Danube|
+    Léman|Lac Baïkal|Loch Ness|Tour de Babel|Bhoutan|Maldives|Seychelles|Île Maurice|Bali`,
+    // Savoir
+    `Espace (cosmologie)|Univers|Galaxie|Terre|Vénus (planète)|Mercure (planète)|Uranus (planète)|Neptune (planète)|
+    Pluton (planète naine)|Système solaire|Comète|Météorite|Étoile filante|Éclipse solaire|Télescope|
+    Hubble (télescope spatial)|Satellite artificiel|Spoutnik 1|Neil Armstrong|Youri Gagarine|Laïka|
+    National Aeronautics and Space Administration|SpaceX|Elon Musk|Ariane (fusée)|Navette spatiale|Galilée (savant)|
+    Nicolas Copernic|Johannes Kepler|Stephen Hawking|Nikola Tesla|Thomas Edison|Alexander Graham Bell|
+    Alexander Fleming|Archimède|Pythagore|Euclide|Blaise Pascal|René Descartes|Ada Lovelace|Alan Turing|Steve Jobs|
+    Bill Gates|Mark Zuckerberg|Jeff Bezos|Sigmund Freud|Aristote|Platon|Socrate|Confucius|Friedrich Nietzsche|
+    Karl Marx|Atome|Molécule|Électron|Lumière|Gravitation|Relativité restreinte|Magnétisme|Aimant|Arc électrique|
+    Laser|Rayon X|Microscope|Radioactivité|Bombe A|Or|Argent|Fer|Cuivre|Plomb|Mercure (chimie)|Hydrogène|Oxygène|
+    Carbone|Hélium|Tableau périodique des éléments|Matière plastique|Verre|Béton de ciment|Bois|Charbon|Gaz naturel|
+    Énergie solaire|Changement climatique|Effet de serre|Recyclage|Pollution|Cœur|Poumon|Estomac|Foie|Rein|Sang|Peau|
+    Œil|Oreille|Nez|Langue|Dent|Main|Os|Squelette|Muscle|Cheveu|Virus|Bactérie|Antibiotique|Acide acétylsalicylique|
+    Clonage|Génétique|Évolution (biologie)|Homme de Néandertal|Lucy (australopithèque)|Homo sapiens|Zéro|Pi|
+    Nombre d'or|Théorème de Pythagore|Triangle|Cercle|Cube|Fraction (mathématiques)|Addition|Multiplication|
+    Nombre premier|Infini|Algorithme|Langage de programmation|Python (langage)|Linux|Microsoft Windows|Microsoft|
+    Apple|Amazon|Android|Réalité virtuelle|Drone|Impression 3D|Global Positioning System|Wi-Fi|Bluetooth|
+    Virus informatique|Machine à vapeur|Imprimerie|Johannes Gutenberg|Roue|Boussole|Calendrier|Alphabet|
+    Écriture hiéroglyphique égyptienne|Pierre de Rosette|Code Morse international|Braille|Langue des signes|
+    Espéranto|Latin|Français|Anglais|Couleur|Bleu|Rouge|Jaune|Vert|Noir|Blanc|Rose (couleur)|Violet`,
+    // Histoire et arts
+    `Préhistoire|Âge de la pierre|Feu|Toutânkhamon|Ramsès II|Néfertiti|Khéops|Momie|Pharaon|Alexandre le Grand|
+    Hannibal Barca|Spartacus|Auguste|Néron|Caligula|Gladiateur|Légion romaine|Rome antique|Byzance|Attila|
+    Gengis Khan|Marco Polo|Christophe Colomb|Fernand de Magellan|Vasco de Gama|James Cook|Civilisation inca|Aztèques|
+    Mayas|Chevalerie|Croisade|Ordre du Temple|Peste noire|Inquisition|Guédelon|Henri VIII|
+    Élisabeth Ire (reine d'Angleterre)|Élisabeth II|Diana Spencer|Charles III (roi du Royaume-Uni)|Victoria (reine)|
+    Ivan le Terrible|Catherine II|Grigori Raspoutine|Nicolas II|George Washington|Abraham Lincoln|
+    John Fitzgerald Kennedy|Barack Obama|Winston Churchill|Franklin Delano Roosevelt|Nelson Mandela|
+    Martin Luther King|Rosa Parks|Mohandas Karamchand Gandhi|Mère Teresa|Che Guevara|Fidel Castro|Mikhaïl Gorbatchev|
+    Dalaï-lama|Jean-Paul II|François (pape)|Jésus de Nazareth|Marie (mère de Jésus)|Moïse|Noé (patriarche)|
+    Arche de Noé|Adam et Ève|Bouddha|Guerre froide|Guerre du Vietnam|Guerre de Sécession|Conquête de l'Ouest|Cow-boy|
+    Ruée vers l'or|Billy the Kid|Al Capone|Bonnie et Clyde|Révolution industrielle|Krach de 1929|Ninja|Geisha|
+    Barbe Noire|Héraclès|Achille|Ulysse|Poséidon|Hadès|Athéna|Aphrodite|Apollon|Arès|Méduse (mythologie)|Minotaure|
+    Icare|Pégase|Cyclope|Cheval de Troie|Cerbère|Phénix|Centaure|Sisyphe|Œdipe|Narcisse (mythologie)|Pandore|Odin|
+    Thor|Loki|Ragnarök|Valhalla|Anubis|Osiris|Isis|Rê|Michel-Ange|Raphaël (peintre)|Vincent van Gogh|
+    La Nuit étoilée (1889)|Claude Monet|Pablo Picasso|Guernica (Picasso)|Salvador Dalí|Paul Cézanne|Paul Gauguin|
+    Auguste Renoir|Edgar Degas|Henri de Toulouse-Lautrec|Auguste Rodin|Le Penseur|Camille Claudel|Gustav Klimt|
+    Edvard Munch|Le Cri|Johannes Vermeer|La Jeune Fille à la perle|Rembrandt|Frida Kahlo|Andy Warhol|Banksy|
+    René Magritte|Henri Matisse|Eugène Delacroix|La Liberté guidant le peuple|Le Radeau de la Méduse|Vénus de Milo|
+    David (Michel-Ange)|La Cène (Léonard de Vinci)|Homme de Vitruve|La Naissance de Vénus (Botticelli)|
+    Impressionnisme|Surréalisme|Graffiti|Origami|Peinture (art)|Sculpture|Architecture|Jean-Sébastien Bach|
+    Frédéric Chopin|Antonio Vivaldi|Les Quatre Saisons|Claude Debussy|Maurice Ravel|Boléro (Ravel)|Georges Bizet|
+    Carmen (opéra)|Piotr Ilitch Tchaïkovski|Le Lac des cygnes|Casse-Noisette|Richard Wagner|Giuseppe Verdi|
+    Maria Callas|Luciano Pavarotti|La Flûte enchantée`,
+  ].flatMap((theme) => theme.split('|').map((t) => t.trim()));
+  const POOL = [...POOL_BASE.filter((t) => t !== 'Fusée'), ...POOL_PLUS]; // « Fusée » est devenu une page d'homonymie
+
+  // Le défi du jour doit être le même pour tous, même chez ceux qui n'ont pas rechargé la page : toute modification
+  // de la liste s'applique à partir d'une date.
+  const dailyPool = (key) => (key < '2026-12-24' ? POOL_BASE : POOL);
 
   // Espaces de noms interdits (fichiers, catégories, aide, portails...) et liens interlangues.
   const BLOCKED_NS = new Set(['fichier', 'file', 'image', 'catégorie', 'category', 'aide', 'help', 'wikipédia', 'wikipedia',
@@ -1429,9 +1699,10 @@
     if (dailyCache && dailyCache.key === key) return dailyCache.pair;
     const r = rng(hashStr('ricochet-' + key));
     const featured = await featuredOfDay(r);
-    const start = featured || pick(POOL, r);
-    let target = pick(POOL, r);
-    if (norm(target) === norm(start)) target = pick(POOL, r);
+    const pool = dailyPool(key);
+    const start = featured || pick(pool, r);
+    let target = pick(pool, r);
+    if (norm(target) === norm(start)) target = pick(pool, r);
     if (norm(target) === norm(start)) target = start === 'Astéroïde' ? 'France' : 'Astéroïde';
     dailyCache = { key, pair: { start, target } };
     return dailyCache.pair;
